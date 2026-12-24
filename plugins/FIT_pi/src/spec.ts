@@ -1,5 +1,5 @@
 /**
- * The FIT specification, vendored so `fit_init` can place it at the board root.
+ * The FIT specification, vendored so `fit_board init` can place it at the board root.
  *
  * Source: https://github.com/HeadEmptyNoNotes/FIT/blob/main/FIT_SPEC.md
  * Upstream commit 22982bf ("Refine and clarify FIT_SPEC.md").

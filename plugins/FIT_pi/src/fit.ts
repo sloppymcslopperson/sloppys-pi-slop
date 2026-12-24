@@ -195,7 +195,7 @@ export interface CreateTicketResult {
 
 export interface CreateTicketsInput {
 	board: string;
-	/** Ticket-like objects to create. Each item is the same shape as fit_new. */
+	/** Ticket-like objects to create. Each item is the same shape as fit_ticket new. */
 	tickets: Array<Omit<CreateTicketInput, "board">>;
 }
 
@@ -792,7 +792,7 @@ export async function listTickets(
 ): Promise<TicketSummary[]> {
 	if (!(await isDirectory(board))) {
 		throw new FitError("BOARD_NOT_FOUND", `FIT board not found: ${board}`, {
-			hint: "Run fit_init to create ./fit, or pass the correct board path.",
+			hint: "Run fit_board init to create ./fit, or pass the correct board path.",
 		});
 	}
 
@@ -888,7 +888,7 @@ async function finalizeTicketPath(
 		real = await realpath(absolutePath);
 	} catch {
 		throw new FitError("TICKET_NOT_FOUND", `Ticket not found: ${absolutePath}`, {
-			hint: "Use fit_list to get exact ticket ids.",
+			hint: "Use fit_board list to get exact ticket ids.",
 		});
 	}
 	if (!isInside(boardReal, real)) {
@@ -925,7 +925,7 @@ export async function resolveTicketPath(
 	const boardReal = await boardRealPath(board);
 	if (!(await isDirectory(boardReal))) {
 		throw new FitError("BOARD_NOT_FOUND", `FIT board not found: ${board}`, {
-			hint: "Run fit_init to create ./fit, or pass the correct board path.",
+			hint: "Run fit_board init to create ./fit, or pass the correct board path.",
 		});
 	}
 	const allowExtra = (await readBoardMode(boardReal)).mode === "basic";
@@ -955,7 +955,7 @@ export async function resolveTicketPath(
 
 	if (rel.includes("/")) {
 		throw new FitError("TICKET_NOT_FOUND", `Ticket not found: ${rel}`, {
-			hint: "Use fit_list to get exact ticket ids.",
+			hint: "Use fit_board list to get exact ticket ids.",
 		});
 	}
 
@@ -974,7 +974,7 @@ export async function resolveTicketPath(
 	}
 	if (matches.length === 0) {
 		throw new FitError("TICKET_NOT_FOUND", `Ticket not found: ${rel}`, {
-			hint: "Use fit_list to get exact ticket ids.",
+			hint: "Use fit_board list to get exact ticket ids.",
 		});
 	}
 	throw new FitError(
@@ -1131,7 +1131,7 @@ function prepareCreate(input: CreateTicketInput): PreparedCreate {
 		throw new FitError(
 			"INVALID_INITIAL_STATUS",
 			`New tickets must be created in open or backlog, not ${topStatus}.`,
-			{ hint: "Create the ticket in open/backlog, then use fit_move to change its status." },
+			{ hint: "Create the ticket in open/backlog, then use fit_ticket move to change its status." },
 		);
 	}
 
@@ -1247,7 +1247,7 @@ export async function createTicket(input: CreateTicketInput): Promise<CreateTick
 /**
  * Create several tickets from structured objects. Every item is validated
  * before anything is written, so an invalid item cannot leave a partial batch
- * behind. The tickets are still created one at a time, exactly like fit_new.
+ * behind. The tickets are still created one at a time, exactly like fit_ticket new.
  */
 export async function createTickets(input: CreateTicketsInput): Promise<CreateTicketsResult> {
 	const board = input.board;
@@ -1603,7 +1603,7 @@ export async function archiveTicket(
 	assertRevision(ticket, input.expectedRevision);
 	if (ticket.status !== "closed") {
 		throw new FitError("NOT_CLOSED", `Only closed tickets can be archived: ${ticket.id}`, {
-			hint: "Move the ticket to closed first with fit_move.",
+			hint: "Move the ticket to closed first with fit_ticket move.",
 		});
 	}
 
@@ -2381,7 +2381,7 @@ function suggestedTicketId(
 export async function migrationReport(board: string): Promise<MigrationReport> {
 	if (!(await isDirectory(board))) {
 		throw new FitError("BOARD_NOT_FOUND", `FIT board not found: ${board}`, {
-			hint: "Run fit_init to create ./fit, or pass the correct board path.",
+			hint: "Run fit_board init to create ./fit, or pass the correct board path.",
 		});
 	}
 	const mode = await readBoardMode(board);
@@ -2906,7 +2906,7 @@ async function walkAllFiles(
 export async function checkBoard(board: string): Promise<BoardCheckResult> {
 	if (!(await isDirectory(board))) {
 		throw new FitError("BOARD_NOT_FOUND", `FIT board not found: ${board}`, {
-			hint: "Run fit_init to create ./fit, or pass the correct board path.",
+			hint: "Run fit_board init to create ./fit, or pass the correct board path.",
 		});
 	}
 	const mode = await readBoardMode(board);

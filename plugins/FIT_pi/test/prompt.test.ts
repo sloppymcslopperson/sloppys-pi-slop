@@ -39,7 +39,7 @@ describe("planner-mode planning prompt", () => {
 
 describe("planner leg prompt", () => {
 	it("asks for 2-7 implementation tickets plus a final review ticket", () => {
-		assert.match(PLAN_A_LEG_INSTRUCTION, /at least 2 and at most 7 implementation tickets/);
+		assert.match(PLAN_A_LEG_INSTRUCTION, /2-7 implementation tickets/);
 		assert.match(PLAN_A_LEG_INSTRUCTION, /final review ticket/);
 		assert.match(PLAN_A_LEG_INSTRUCTION, /extra, not part of the 2-7 implementation cap/);
 		assert.match(PLAN_A_LEG_INSTRUCTION, /-review/);
@@ -62,7 +62,7 @@ describe("planner leg prompt", () => {
 
 	it("updates and closes the umbrella, then stops without implementing", () => {
 		assert.match(PLAN_A_LEG_INSTRUCTION, /append a short ordered list/);
-		assert.match(PLAN_A_LEG_INSTRUCTION, /close the umbrella with fit_move/);
+		assert.match(PLAN_A_LEG_INSTRUCTION, /close the umbrella with `fit_ticket move`/);
 		assert.match(PLAN_A_LEG_INSTRUCTION, /Present the ordered leg/);
 		assert.match(PLAN_A_LEG_INSTRUCTION, /do not start implementing/);
 	});

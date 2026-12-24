@@ -3,7 +3,7 @@
  *
  * The form owns presentation state only. It emits an A2UI surface, folds panel
  * actions back into a normalized state, and prepares the same inputs the
- * `fit_new` tool and `/fit new` command already use. Board writes still happen
+ * `fit_ticket new` tool and `/fit new` command already use. Board writes still happen
  * through createTicket.
  */
 

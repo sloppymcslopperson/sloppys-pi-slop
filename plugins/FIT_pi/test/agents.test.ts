@@ -13,15 +13,17 @@ describe("AGENTS.md FIT section", () => {
 		assert.equal(merged.changed, true);
 		assert.match(merged.content, new RegExp(FIT_AGENTS_BEGIN));
 		assert.match(merged.content, new RegExp(FIT_AGENTS_END));
-		assert.match(merged.content, /Prefer dedicated tools over direct manipulation/);
-		assert.match(merged.content, /Do not read ticket files/);
+		assert.match(merged.content, /prefer these tools over direct manipulation/i);
+		assert.match(merged.content, /do not read ticket files/i);
 		assert.doesNotMatch(merged.content, /250/);
 		assert.match(merged.content, /\[AGENT_SPEC\.md\]\(AGENT_SPEC\.md\)/);
 		assert.match(merged.content, /`00` to `99`/);
 		assert.match(merged.content, /short-name identity/);
 		assert.match(merged.content, /STRICT/);
-		assert.match(merged.content, /`fit_archive`/);
-		assert.match(merged.content, /At most one ticket may be in `in_progress`/);
+		assert.match(merged.content, /`fit_board`/);
+		assert.match(merged.content, /`fit_ticket archive`/);
+		assert.match(merged.content, /At most one ticket may be in\s+`in_progress`/);
+		assert.doesNotMatch(merged.content, /`fit_(init|list|show|new|update|move|cleanup|archive|restore|check)`/);
 	});
 
 	it("appends to existing instructions without overwriting them", () => {

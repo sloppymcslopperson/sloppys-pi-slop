@@ -28,13 +28,13 @@ export const AGENT_MODE_PLAN_INSTRUCTION = [
  */
 export const PLAN_A_LEG_INSTRUCTION = [
 	"Plan one leg of work as a short sequence of bite-sized FIT implementation tickets, then one final architecture review ticket; do not implement any of them.",
-	"Create at least 2 and at most 7 implementation tickets with fit_new_batch, in the order they should be worked. If the work genuinely needs more than 7, stop and ask the user whether to split it into multiple legs. If the work fits in one ticket, say so, create nothing, and leave the umbrella unchanged.",
+	"Create 2-7 implementation tickets with `fit_ticket new_batch`, in order. If more than 7 are genuinely needed, ask about splitting into legs; if one ticket fits, say so and leave the umbrella unchanged.",
 	"Always add one final review ticket after the implementation tickets. It is extra, not part of the 2-7 implementation cap, and gets the next priority after the last implementation ticket with the short name <prefix>-review so it is worked last.",
 	"Put the leg tickets under the open status path for the umbrella's project (the heading above gives the exact destination), with sequential priorities starting at 00. Prefix each short name with as much of the umbrella short name as fits within the 30-character FIT short-name limit, then -p1, -p2, and so on; the review ticket ends in -review.",
 	"Record the umbrella on every leg ticket with frontmatter parent: <umbrella-id>.",
 	"Keep each leg ticket KISS: a 1-3 sentence summary, then short ### Goal and ### Done when sections, plus a file hint only when you are certain. Do not write a novel-length spec. Each leg ticket gets its own grilling session later, and over-specified planner detail is often wrong.",
 	"The review ticket checks only the files this leg changed. Its goal is to find and implement small, safe architecture improvements: deepen shallow modules, improve test seams and testability, and improve locality. Keep tests green and avoid broad rewrites. After those improvements, offer the user a scan for more significant or drastic improvements, but do not create an HTML plan or report unless the user explicitly asks for one.",
-	"After the leg tickets exist, append a short ordered list of their ids and one-line goals to the umbrella body with fit_update, then close the umbrella with fit_move and the latest expectedRevision.",
+	"After the leg tickets exist, append a short ordered list of their ids and one-line goals to the umbrella body with `fit_ticket update`, then close the umbrella with `fit_ticket move` and the latest expectedRevision.",
 	"Present the ordered leg in your reply and stop. Do not move any leg ticket to in_progress, and do not start implementing until the user turns planner mode off and explicitly confirms.",
 ].join(" ");
 

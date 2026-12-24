@@ -348,6 +348,6 @@ describe("batch work prompt", () => {
 		const text = buildRunMessage(tickets.slice(0, 1), 1, board, true, false, false);
 		assert.match(text, /Review mode is ON/);
 		assert.match(text, /Do not move this ticket to closed/);
-		assert.doesNotMatch(text, /close it with fit_move/);
+		assert.doesNotMatch(text, /close it with fit_ticket move/);
 	});
 });

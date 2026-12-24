@@ -240,8 +240,8 @@ export function agentModeBlockReason(
 	board: string,
 	cwd: string,
 ): string | undefined {
-	if (toolName === "fit_init") {
-		return "Planner mode blocks fit_init because it writes AGENTS.md, AGENT_SPEC.md, and possibly .gitignore outside the FIT board. Run /fit init yourself first.";
+	if (toolName === "fit_board" && input.command === "init") {
+		return "Planner mode blocks fit_board init because it writes AGENTS.md, AGENT_SPEC.md, and possibly .gitignore outside the FIT board. Run /fit init yourself first.";
 	}
 
 	if (toolName === "write" || toolName === "edit") {
@@ -252,21 +252,21 @@ export function agentModeBlockReason(
 		const target = rawPath.startsWith("@") ? rawPath.slice(1) : rawPath;
 		const absolute = isAbsolute(target) ? target : resolve(cwd, target);
 		if (!isInside(board, absolute)) {
-			return `Planner mode is read-only outside the FIT board. Use fit_* tools for ticket changes; ${toolName} was blocked for ${absolute}.`;
+			return `Planner mode is read-only outside the FIT board. Use fit_board/fit_ticket for ticket changes; ${toolName} was blocked for ${absolute}.`;
 		}
-		return `Planner mode requires fit_* tools for board changes; direct ${toolName} on ${absolute} is blocked.`;
+		return `Planner mode requires fit_board/fit_ticket for board changes; direct ${toolName} on ${absolute} is blocked.`;
 	}
 
 	if (toolName === "bash") {
 		const command = input.command;
 		if (typeof command !== "string" || !bashIsReadOnly(command)) {
-			return "Planner mode only allows read-only shell commands. Use the fit_* tools for board changes, or /fit planner off to restore full access.";
+			return "Planner mode only allows read-only shell commands. Use fit_board/fit_ticket for board changes, or /fit planner off to restore full access.";
 		}
 		return undefined;
 	}
 
 	if (toolName === "powershell") {
-		return "Planner mode does not allow PowerShell. Use read-only shell commands or the fit_* tools.";
+		return "Planner mode does not allow PowerShell. Use read-only shell commands or fit_board/fit_ticket.";
 	}
 
 	return undefined;

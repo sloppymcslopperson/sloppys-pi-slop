@@ -53,20 +53,20 @@ describe("agent-mode tool policy", () => {
 	const cwd = resolve("/repo");
 	const board = resolve("/repo/fit");
 
-	it("allows reads and board tools but requires fit_* for board writes", () => {
-		for (const toolName of ["read", "grep", "find", "ls", "fit_list", "fit_update"]) {
+	it("allows reads and board tools but requires fit_board/fit_ticket for board writes", () => {
+		for (const toolName of ["read", "grep", "find", "ls", "fit_board", "fit_ticket"]) {
 			assert.equal(agentModeBlockReason(toolName, {}, board, cwd), undefined, toolName);
 		}
 		assert.match(
 			agentModeBlockReason("write", { path: "fit/open/00-x.md" }, board, cwd) ?? "",
-			/requires fit_\* tools/,
+			/requires fit_board\/fit_ticket/,
 		);
 	});
 
 	it("allows board tools and blocks direct writes, even inside the board", () => {
 		assert.match(
 			agentModeBlockReason("write", { path: "fit/open/00-x.md" }, board, cwd) ?? "",
-			/requires fit_\* tools/,
+			/requires fit_board\/fit_ticket/,
 		);
 		assert.match(
 			agentModeBlockReason("edit", { path: "src/index.ts" }, board, cwd) ?? "",
@@ -78,10 +78,18 @@ describe("agent-mode tool policy", () => {
 		);
 	});
 
-	it("blocks fit_init and PowerShell", () => {
+	it("blocks fit_board init and PowerShell but allows other FIT commands", () => {
 		assert.match(
-			agentModeBlockReason("fit_init", {}, board, cwd) ?? "",
+			agentModeBlockReason("fit_board", { command: "init" }, board, cwd) ?? "",
 			/writes AGENTS.md/,
+		);
+		assert.equal(
+			agentModeBlockReason("fit_board", { command: "list" }, board, cwd),
+			undefined,
+		);
+		assert.equal(
+			agentModeBlockReason("fit_ticket", { command: "update" }, board, cwd),
+			undefined,
 		);
 		assert.match(
 			agentModeBlockReason("powershell", {}, board, cwd) ?? "",

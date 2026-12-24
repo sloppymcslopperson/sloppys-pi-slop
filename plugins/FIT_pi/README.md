@@ -91,7 +91,7 @@ The agent-facing tools are deliberately strict:
   replaced.
 - **Atomic writes.** Writes use a same-directory temporary file and rename, so a
   crash cannot leave a half-written ticket.
-- **Revision checks.** `fit_show` returns a revision. Passing it as
+- **Revision checks.** `fit_ticket show` returns a revision. Passing it as
   `expectedRevision` makes a later update or move fail if the ticket changed
   underneath the agent.
 - **No delete tool.** Closing moves a ticket to `closed/`; nothing is removed.
@@ -229,7 +229,7 @@ instructions. In planner mode:
 - Startup shows a one-time notice, and each agent run gets a visible reminder
   that the board is the only writable area.
 - `write` and `edit` are blocked everywhere, including board files; board
-  changes must use the `fit_*` tools.
+  changes must use `fit_board`/`fit_ticket`.
 - Shell commands must be read-only. Chaining, redirection, command
   substitution, unknown commands, and mutating commands are blocked.
 - The read-only `ketch` CLI is allowlisted for `search`, `scrape`, `docs`,
@@ -240,7 +240,7 @@ instructions. In planner mode:
   command substitution are rejected even inside quotes; URL-encode or simplify
   such arguments.
 - PowerShell is blocked.
-- `fit_init` is blocked because it writes `AGENTS.md`, `AGENT_SPEC.md`, and
+- `fit_board init` is blocked because it writes `AGENTS.md`, `AGENT_SPEC.md`, and
   possibly `.gitignore` outside the board. Run `/fit init` manually first.
 - `/fit work` and `/fit start` become plan-first: the agent finishes grilling,
   records the answers and `grilled: true` in the ticket, presents a short
@@ -297,36 +297,39 @@ flag or environment variable, review mode is off.
 
 ## Agent tools
 
-| Tool | What it does | Mutates |
-| --- | --- | --- |
-| `fit_init` | Create status folders, `FIT_SPEC.md`, `AGENT_SPEC.md`, and the managed `AGENTS.md` section | yes |
-| `fit_list` | List tickets with exact ids, counts, and deterministic order | no |
-| `fit_show` | Read one ticket, its frontmatter, body, and revision | no |
-| `fit_new` | Create a ticket in `open` or `backlog` | yes |
-| `fit_new_batch` | Create multiple tickets from a JSON list of ticket-like objects | yes |
-| `fit_update` | Update the body and/or top-level frontmatter; optionally rename | yes |
-| `fit_move` | Move a ticket between status folders | yes |
-| `fit_cleanup` | Truncate excessively long ticket filenames; supports `maxLength` and `dryRun` | yes |
-| `fit_archive` | Append a closed ticket to `closed/archive.txt` and remove the ticket file | yes |
-| `fit_restore` | Restore an archive record as a new ticket and remove the record | yes |
-| `fit_check` | Validate board structure and conventions | no |
+The plugin registers two command-driven tools. Each takes a required `command`
+plus flat optional parameters:
 
-`fit_init` accepts `git: true` to also add the board to the parent `.gitignore`
-and check it out as a linked worktree on the parent repo's `fit` branch. If the
-branch already exists, local tickets are merged into it; a ticket with the same
-path on both sides prompts for the branch or local version. Plain initialization
-leaves the board in the parent working tree (inline), and a board in its own
-repository is used as-is. See [Git modes](#git-modes) for how closing behaves in
-each layout.
+| Tool | `command` | What it does | Mutates |
+| --- | --- | --- | --- |
+| `fit_board` | `init` | Create status folders, `FIT_SPEC.md`, `AGENT_SPEC.md`, and the managed `AGENTS.md` section | yes |
+| `fit_board` | `list` | List tickets with exact ids, counts, and deterministic order | no |
+| `fit_board` | `check` | Validate board structure and conventions | no |
+| `fit_board` | `cleanup` | Truncate long ticket filenames; supports `maxLength` and `dryRun` | yes |
+| `fit_ticket` | `show` | Read one ticket, its frontmatter, body, and revision | no |
+| `fit_ticket` | `new` | Create a ticket in `open` or `backlog` | yes |
+| `fit_ticket` | `new_batch` | Create multiple tickets from a list of ticket-like objects | yes |
+| `fit_ticket` | `update` | Update body/top-level frontmatter; optionally rename | yes |
+| `fit_ticket` | `move` | Move a ticket between status folders | yes |
+| `fit_ticket` | `archive` | Append a closed ticket to `closed/archive.txt` and remove it | yes |
+| `fit_ticket` | `restore` | Restore an archive record as a new ticket | yes |
+
+`fit_board` with `command: "init"` accepts `git: true` to also add the board to
+the parent `.gitignore` and check it out as a linked worktree on the parent
+repo's `fit` branch. If the branch already exists, local tickets are merged into
+it; a ticket with the same path on both sides prompts for the branch or local
+version. Plain initialization leaves the board in the parent working tree
+(inline), and a board in its own repository is used as-is. See
+[Git modes](#git-modes) for how closing behaves in each layout.
 
 ### Typical agent flow
 
 ```text
-fit_list                         -> find open/03-fix-typo-in-readme.md
-fit_show { id: "open/03-..." }   -> revision 1948177315ab3814
-fit_move { id, status: "in_progress", expectedRevision: "1948..." }
-fit_update { id, body: "...", expectedRevision: "<new revision>" }
-fit_move { id, status: "closed", expectedRevision: "<newest revision>" }
+fit_board { command: "list" }                         -> find open/03-fix-typo-in-readme.md
+fit_ticket { command: "show", id: "open/03-..." }      -> revision 1948177315ab3814
+fit_ticket { command: "move", id, status: "in_progress", expectedRevision: "1948..." }
+fit_ticket { command: "update", id, body: "...", expectedRevision: "<new revision>" }
+fit_ticket { command: "move", id, status: "closed", expectedRevision: "<newest revision>" }
 ```
 
 ### Creating tickets
@@ -349,8 +352,8 @@ suggested free name instead of silently suffixing a new ticket.
 
 New tickets must start in `open` or `backlog`.
 
-Use `fit_new_batch` to record a planned course of action in one call. Each item
-has the same shape as `fit_new`:
+Use `fit_ticket` with `command: "new_batch"` to record a planned course of
+action in one call. Each item has the same shape as `command: "new"`:
 
 ```json
 {
@@ -363,11 +366,11 @@ has the same shape as `fit_new`:
 
 Items default to `open`. Every item is validated before anything is written, so
 an invalid item cannot leave a partial batch behind. Creation is otherwise
-identical to `fit_new`, including `NAME_TAKEN` failures and idempotent retries.
+identical to `fit_ticket new`, including `NAME_TAKEN` failures and idempotent retries.
 
 ### Cleaning up long filenames
 
-`fit_cleanup` truncates ticket filename stems longer than 30 characters
+`fit_board cleanup` truncates ticket filename stems longer than 30 characters
 (excluding `.md`). Pass `maxLength` to override that default, or `dryRun: true`
 to preview the renames. Only the filename changes: status, subdirectory,
 priority, frontmatter, and body stay put. Existing names are never overwritten;
@@ -403,7 +406,7 @@ status "closed/archive"
 
 ### Checking a board
 
-`fit_check` reports Basic rules always, then Strict rules when the board has a
+`fit_board check` reports Basic rules always, then Strict rules when the board has a
 `STRICT` marker:
 
 - missing status folders
@@ -553,7 +556,7 @@ and leaves the current ticket in `in_progress` with a short explanation and
 suggested next steps.
 
 After a real commit and close, the agent records the parent commit hash as
-frontmatter `commit` with `fit_update`, then commits the board worktree so the
+frontmatter `commit` with `fit_ticket update`, then commits the board worktree so the
 board stays clean. On an inline board it uses the parent repository for that
 cleanup commit.
 
@@ -593,7 +596,7 @@ It is not an alias for planner mode or `/fit work`.
   asks whether to use it or create a new umbrella ticket. With no match it
   creates a new `open` umbrella ticket from the text.
 - The agent grills first unless `nogrill` is used, settles the split with you,
-  then creates 2-7 implementation tickets with `fit_new_batch` under
+  then creates 2-7 implementation tickets with `fit_ticket new_batch` under
   `open/<same project as the umbrella>`. Priorities start at `00`, names are
   prefixed with the umbrella short name, and each ticket records
   `parent: <umbrella-id>`.
@@ -643,7 +646,7 @@ implementation starts. If the user cancels a question, the agent stops until
 more context is provided.
 
 When the grilling is complete, the agent records it by setting
-`grilled: true` in the ticket frontmatter with `fit_update`. On later runs the
+`grilled: true` in the ticket frontmatter with `fit_ticket update`. On later runs the
 prompt sees that flag and asks the agent to review the recorded answers: accept
 them and start if everything needed is clear, or grill only about new gaps.
 Truthy values `true`, `yes`, `done`, and `1` count as grilled.
@@ -735,9 +738,9 @@ needed after initialization.
 
 | Mode | Setup | Closing a ticket | `completed` / `commit` |
 | --- | --- | --- | --- |
-| Inline (default) | `fit_init` / `/fit init` leaves the board in the parent working tree, tracked by the parent branch. | `fit_move` to `closed` only moves the file. The move belongs in the parent work commit (for example `git commit -am "Close fix-typo"`); the tool never makes its own commit. | Neither key is written automatically. Use the parent commit itself as the record. |
-| Fit-branch worktree | `fit_init` with `git: true` or `/fit init git`. Adds the board to the parent `.gitignore` and checks it out as a linked worktree on the parent repo's `fit` branch. | `fit_move` to `closed` writes `completed` and commits the board branch with `FIT: close <name>`. Parent-side work stays on the parent branch. | `completed` is written on close. Run `/fit git` after the parent work commit to record its hash as `commit`. |
-| Separate repository | Put the board in its own Git repository, either outside the parent repo or nested with its own `.git`. | `fit_move` to `closed` writes `completed` and commits the board repository with `FIT: close <name>`. | `completed` is written on close. Run `/fit git` after the parent work commit to record its hash as `commit`. |
+| Inline (default) | `fit_board init` / `/fit init` leaves the board in the parent working tree, tracked by the parent branch. | `fit_ticket move` to `closed` only moves the file. The move belongs in the parent work commit (for example `git commit -am "Close fix-typo"`); the tool never makes its own commit. | Neither key is written automatically. Use the parent commit itself as the record. |
+| Fit-branch worktree | `fit_board init` with `git: true` or `/fit init git`. Adds the board to the parent `.gitignore` and checks it out as a linked worktree on the parent repo's `fit` branch. | `fit_ticket move` to `closed` writes `completed` and commits the board branch with `FIT: close <name>`. Parent-side work stays on the parent branch. | `completed` is written on close. Run `/fit git` after the parent work commit to record its hash as `commit`. |
+| Separate repository | Put the board in its own Git repository, either outside the parent repo or nested with its own `.git`. | `fit_ticket move` to `closed` writes `completed` and commits the board repository with `FIT: close <name>`. | `completed` is written on close. Run `/fit git` after the parent work commit to record its hash as `commit`. |
 
 In the two non-inline modes, `/fit git` reads the latest commit from the parent
 repository and records it on closed tickets without a hash. Inline boards skip
@@ -755,7 +758,7 @@ completed: 2026-02-19T12:34:56.000Z
 commit: 0123456789abcdef
 ```
 
-`completed` is filled in by `fit_move` when the board is not inline. `commit`
+`completed` is filled in by `fit_ticket move` when the board is not inline. `commit`
 is filled in later by `/fit git`, after the work commit exists. Existing keys
 such as `commit_hash`, `git_commit`, or `hash` also count as recorded, so the
 command is idempotent. It then commits the board, with a message derived from
@@ -804,20 +807,20 @@ This package implements FIT spec **v0.5**. Key rules the tools enforce:
 - **Lifecycle.** Create in `open` or `backlog`; move the file to change status.
   `in_progress` holds at most one ticket per checkout. Close means move to
   `closed`.
-- **Archive.** `fit_archive` appends a fenced record to `closed/archive.txt` and
-  removes the closed ticket; `fit_restore` copies a record back to a status
+- **Archive.** `fit_ticket archive` appends a fenced record to `closed/archive.txt` and
+  removes the closed ticket; `fit_ticket restore` copies a record back to a status
   folder and removes it. Archived tickets are not actionable and are excluded
   from name uniqueness.
-- **Spec copy.** `fit_init` places the spec at `fit/FIT_SPEC.md`, which the spec
-  allows and `fit_list` ignores.
-- **Agent spec.** `fit_init` also places the concise agent rules at
+- **Spec copy.** `fit_board init` places the spec at `fit/FIT_SPEC.md`, which the spec
+  allows and `fit_board list` ignores.
+- **Agent spec.** `fit_board init` also places the concise agent rules at
   `AGENT_SPEC.md` beside the board, so the link from the managed `AGENTS.md`
   section resolves. An existing copy is never overwritten.
 - **AGENTS.md.** The managed section lives beside the board, delimited by
   `<!-- fit:begin -->` and `<!-- fit:end -->`. Content outside those markers is
   never modified.
 - **Frontmatter is metadata.** Keys such as `status`, `priority`, `path`, and
-  `id` are reported as structural warnings by `fit_check`; `completed`,
+  `id` are reported as structural warnings by `fit_board check`; `completed`,
   `commit`, and `project` have validated formats.
 
 ## AI disclosure

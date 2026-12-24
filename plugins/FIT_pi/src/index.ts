@@ -158,7 +158,7 @@ interface FitResult {
 }
 
 const BOARD_DESCRIPTION =
-	"FIT board directory. Defaults to the --fit-dir flag, FIT_BOARD env, or ./fit.";
+	"Board dir (default: --fit-dir, FIT_BOARD, then ./fit).";
 
 const boardParam = Type.Optional(Type.String({ description: BOARD_DESCRIPTION }));
 
@@ -170,7 +170,9 @@ const frontmatterValue = Type.Union([
 	Type.Array(Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()])),
 ]);
 
-const frontmatterSchema = Type.Record(Type.String(), frontmatterValue);
+const frontmatterSchema = Type.Record(Type.String(), frontmatterValue, {
+	description: "Frontmatter map.",
+});
 
 const FIT_STATUS_ORDER_SET = new Set<string>(FIT_STATUS_ORDER);
 
@@ -965,13 +967,13 @@ function openInDefaultEditor(filePath: string): Promise<void> {
 }
 
 const TICKET_EDIT_GUARDRAIL =
-	"Use fit_update for body/frontmatter changes; do not edit ticket files directly with write/edit/bash.";
+	"Use `fit_ticket update` for body/frontmatter changes; do not edit board files with write/edit/bash.";
 
 const GRILLED_INSTRUCTION =
-	"This ticket already has frontmatter grilled: true, so clarifying questions were answered previously. Review the recorded answers, frontmatter, and body, then decide: if every detail needed is clear, accept what is there and start work; if a detail is still missing or new, grill the user only about those specific gaps in rounds until resolved, and leave grilled: true in place. Do not re-ask questions that are already answered. If the work turns out larger than the ticket anticipated, stop and offer to split it into follow-up tickets with fit_new_batch.";
+	"This ticket is already marked `grilled: true`. Review its recorded answers; start if clear, or grill only genuine gaps and leave `grilled: true`. Do not re-ask answered questions. Split scope growth with `fit_ticket new_batch`.";
 
 const SCOPE_CHECK_INSTRUCTION =
-	"Before starting, grill the user like the 'grill me' skill: list every unclear detail - goal, scope, acceptance criteria, files, expected behavior, edge cases, tests, and constraints - and ask focused questions in rounds until nothing is unresolved. Do not begin work or make assumptions while a detail is unclear; if the user cannot answer, state the assumption and get confirmation first. Then record that grilling is done by setting frontmatter grilled: true with fit_update, keeping any answers or assumptions in the frontmatter or body. If the work turns out larger than the ticket anticipated, stop and offer to split it into follow-up tickets with fit_new_batch.";
+	"Before starting, grill the user like the 'grill me' skill: list unclear details (goal, scope, acceptance criteria, files, expected behavior, edge cases, tests, constraints) and ask focused questions in rounds until resolved. State assumptions and get confirmation if needed. Record answers and set `grilled: true` with `fit_ticket update`; split scope growth with `fit_ticket new_batch`.";
 
 function grillingDone(ticket: Ticket): boolean {
 	const value = ticket.frontmatter.grilled;
@@ -988,8 +990,8 @@ function scopeInstruction(ticket: Ticket): string {
 
 function finishInstruction(review: boolean, planOnly = false): string {
 	const finish = review
-		? "Review mode is ON. Do not move this ticket to closed. When the work is done, re-read it with fit_show, update the body/frontmatter with a short summary if useful, and leave it in in_progress for human review. Ask the user to review it and let a human close it."
-		: "When finished, re-read it with fit_show, then call fit_move with status \"closed\" and the latest expectedRevision.";
+		? "Review mode is ON. Do not move this ticket to closed. When the work is done, re-read it with `fit_ticket show`, update body/frontmatter with `fit_ticket update` if useful, and leave it in in_progress for human review. Ask the user to review it and let a human close it."
+		: "When finished, re-read it with `fit_ticket show`, then call `fit_ticket move` with status \"closed\" and the latest expectedRevision.";
 	if (!planOnly) return finish;
 	return `Do not move or close this ticket while planning. After the user turns planner mode off and confirms, execute the plan. ${finish}`;
 }
@@ -1071,10 +1073,10 @@ export function buildPlanLegMessage(
 }
 
 export const BATCH_GRILL_INSTRUCTION = [
-	"Before doing any implementation, collect every ticket in the queue with fit_show and grill the user immediately about every ticket that is not already marked grilled: true.",
+	"Before doing any implementation, collect every ticket in the queue with `fit_ticket show` and grill the user immediately about every ticket that is not already marked grilled: true.",
 	"List every unclear detail - goal, scope, acceptance criteria, files, expected behavior, edge cases, tests, and constraints - and ask focused questions in rounds until nothing is unresolved.",
 	"Do not wait until a ticket is promoted to in_progress to grill it. Grill the whole queue now.",
-	"Record answers and assumptions in each affected ticket with fit_update and set grilled: true on every ticket you grill.",
+	"Record answers and assumptions in each affected ticket with `fit_ticket update` and set grilled: true on every ticket you grill.",
 	"For tickets already marked grilled, do not re-ask answered questions; only ask about genuine new gaps.",
 	"If the user cancels any setup or grilling question, stop immediately and wait for them to provide more context. Do not assume an answer or continue.",
 	"Do not begin implementation until every un-grilled ticket in the queue has been grilled and recorded.",
@@ -1083,9 +1085,9 @@ export const BATCH_GRILL_INSTRUCTION = [
 export const BATCH_AUTONOMY_INSTRUCTION = [
 	"Work through this fixed queue in order without asking for confirmation between tickets.",
 	"Keep the current ticket in in_progress while you work.",
-	"After finishing a ticket, post one short progress note, close it with fit_move using the latest expectedRevision, then promote the next queue ticket to in_progress with fit_move and continue automatically.",
+	"After finishing a ticket, post one short progress note, close it with `fit_ticket move` using the latest expectedRevision, then promote the next queue ticket to in_progress with `fit_ticket move` and continue automatically.",
 	"Do not add tickets to this run; the queue is the snapshot listed above.",
-	"If a ticket hits a significant issue that would expand scope beyond the grilled answers, halt the batch and ask the user; offer to grill them, create follow-up tickets with fit_new_batch, or stop entirely.",
+	"If a ticket hits a significant issue that would expand scope beyond the grilled answers, halt the batch and ask the user; offer to grill them, create follow-up tickets with `fit_ticket new_batch`, or stop entirely.",
 	"If the requested count could not be filled, work what is available and report the shortfall at the end.",
 ].join(" ");
 
@@ -1095,7 +1097,7 @@ export const AUTOCOMMIT_INSTRUCTION = [
 	"Stage those paths explicitly, check git status and the staged diff, then commit with message `FIT: close <short-name>`.",
 	"If there are no parent-repository changes for the ticket, skip the commit and say so; do not record a commit hash for a commit that was not made.",
 	"If the commit fails or the repository is in a bad state, halt the batch, leave the ticket in in_progress, and give a short message describing the problem and suggested resolution steps.",
-	"After closing the ticket, only if you made a commit, get the new parent commit hash with `git rev-parse HEAD`, set frontmatter commit with fit_update, then commit the board worktree with a short FIT message so the board stays clean.",
+	"After closing the ticket, only if you made a commit, get the new parent commit hash with `git rev-parse HEAD`, set frontmatter commit with `fit_ticket update`, then commit the board worktree with a short FIT message so the board stays clean.",
 	"On an inline board, use the parent repository for the board cleanup commit instead of a separate board worktree.",
 ].join(" ");
 
@@ -1104,7 +1106,7 @@ function batchFinishInstruction(review: boolean, autocommit: boolean): string {
 	const commit = autocommit
 		? "After the ticket work is verified, do the autocommit steps above first. "
 		: "";
-	return `${commit}For each ticket: re-read it with fit_show, then call fit_move with status "closed" and the latest expectedRevision. After the last ticket, report the closed count and any shortfall or halted item.`;
+	return `${commit}For each ticket: re-read it with fit_ticket show, then call fit_ticket move with status "closed" and the latest expectedRevision. After the last ticket, report the closed count and any shortfall or halted item.`;
 }
 
 /** Build the prompt for an autonomous multi-ticket `/fit work` run. */
@@ -1130,7 +1132,7 @@ export function buildRunMessage(
 	}
 	lines.push(
 		"",
-		"These revisions are a snapshot from before grilling. Re-read each ticket with fit_show before moving or closing it.",
+		"These revisions are a snapshot from before grilling. Re-read each ticket with `fit_ticket show` before moving or closing it.",
 	);
 	if (tickets.length < requestedCount) {
 		lines.push(
@@ -1176,11 +1178,11 @@ export default function (pi: ExtensionAPI) {
 	pi.registerFlag("fit-plan", {
 		type: "boolean",
 		description:
-			"Planner mode: read-only outside the FIT board; board changes use fit_* tools and shell commands must be read-only (env: FIT_PLAN)",
+			"Planner mode: read-only outside the FIT board; board changes use fit_board/fit_ticket and shell commands must be read-only (env: FIT_PLAN)",
 	});
 
 	// Planner mode narrows the agent to read-only work outside the board and
-	// requires the fit_* tools for board changes. The FIT guard below still
+	// requires fit_board/fit_ticket for board changes. The FIT guard below still
 	// applies when planner mode is off.
 	//
 	// The FIT tools are the only sanctioned mutation path for the board. Block
@@ -1207,7 +1209,7 @@ export default function (pi: ExtensionAPI) {
 			if (isInside(board, absolute)) {
 				return {
 					block: true,
-					reason: `Direct ${event.toolName} on FIT board files is blocked. Use fit_new, fit_new_batch, fit_update, fit_move, or fit_cleanup so writes stay atomic, non-overwriting, and revision-checked.`,
+					reason: `Direct ${event.toolName} on FIT board files is blocked. Use fit_ticket new, new_batch, update, move, archive, restore, or fit_board cleanup so writes stay atomic, non-overwriting, and revision-checked.`,
 				};
 			}
 		}
@@ -1217,7 +1219,7 @@ export default function (pi: ExtensionAPI) {
 				return {
 					block: true,
 					reason:
-						"Shell command appears to mutate FIT board files. Use the fit_* tools instead, or pass --fit-guard=false if you really intend to bypass the guard.",
+						"Shell command appears to mutate FIT board files. Use fit_board/fit_ticket instead, or pass --fit-guard=false if you really intend to bypass the guard.",
 				};
 			}
 		}
@@ -1235,7 +1237,7 @@ export default function (pi: ExtensionAPI) {
 			(event.reason === "startup" || event.reason === "reload")
 		) {
 			ctx.ui.notify(
-				"Planner mode is on: read-only outside the FIT board. This session is for planning FIT tickets; use fit_* tools for board changes.",
+				"Planner mode is on: read-only outside the FIT board. This session is for planning FIT tickets; use fit_board/fit_ticket for board changes.",
 				"warning",
 			);
 		}
@@ -1257,7 +1259,7 @@ export default function (pi: ExtensionAPI) {
 		if (!plannerOn) return undefined;
 		const board = resolveBoard(configuredBoard(pi), ctx.cwd);
 		const content = [
-			`Planner mode is active: read-only outside the FIT board. This session is for planning FIT tickets; use fit_* tools for board changes and only read-only shell commands. Board: ${board}`,
+			`Planner mode is active: read-only outside the FIT board. This session is for planning FIT tickets; use fit_board/fit_ticket for board changes and only read-only shell commands. Board: ${board}`,
 		];
 		if (pendingReminder) content.push(LATE_AGENT_MODE_REMINDER);
 		return {
@@ -1269,579 +1271,322 @@ export default function (pi: ExtensionAPI) {
 		};
 	});
 
-	const initTool = defineTool({
-		name: "fit_init",
-		label: "FIT: init board",
+	function requireStringParam(
+		command: string,
+		field: string,
+		value: unknown,
+	): string {
+		if (typeof value !== "string") {
+			throw new FitError(
+				"INVALID_ARGUMENTS",
+				`fit_ticket ${command} requires ${field}.`,
+				{ hint: `Pass ${field} as a string.` },
+			);
+		}
+		return value;
+	}
+
+	function requireArrayParam<T>(
+		command: string,
+		field: string,
+		value: unknown,
+	): T[] {
+		if (!Array.isArray(value)) {
+			throw new FitError(
+				"INVALID_ARGUMENTS",
+				`fit_ticket ${command} requires ${field}.`,
+				{ hint: `Pass ${field} as an array.` },
+			);
+		}
+		return value as T[];
+	}
+
+	function unknownCommand(tool: string, command: unknown): never {
+		throw new FitError(
+			"INVALID_ARGUMENTS",
+			`Unknown ${tool} command: ${String(command)}`,
+			{
+				hint:
+					tool === "fit_board"
+						? "Use init, list, check, or cleanup."
+						: "Use show, new, new_batch, update, move, archive, or restore.",
+			},
+		);
+	}
+
+	const boardTool = defineTool({
+		name: "fit_board",
+		label: "FIT: board",
 		description:
-			"Create a FIT board directory with the canonical open, in_progress, backlog, and closed status directories, FIT_SPEC.md at the board root, plus AGENTS.md and AGENT_SPEC.md beside the board. Set strict=true to write the quoted STRICT marker; refreshSpec upgrades a known vendored FIT_SPEC.md while keeping annotations. Plain init keeps the board inline with the parent working tree; git=true also ignores the board in the parent .gitignore and checks it out as a linked worktree on the parent repo's 'fit' branch, so closes commit on that branch. A board in its own repository is detected automatically. Existing local tickets are merged and same-path conflicts prompt for branch or local. Idempotent; unmarked AGENTS.md content and an existing AGENT_SPEC.md are preserved.",
-		promptSnippet: "Initialize a FIT board and add FIT_SPEC.md, AGENT_SPEC.md, and AGENTS.md.",
-		promptGuidelines: [
-			"Use fit_init only when a FIT board does not exist; it never deletes or overwrites tickets, never overwrites AGENT_SPEC.md, and only updates its marked block in AGENTS.md.",
-		],
+			"FIT board commands: `init` (create/update scaffold; `git` = worktree, `strict` = Strict, `refreshSpec` = update spec), `list` (ids, counts, order), `check` (validate Basic/Strict, read-only), `cleanup` (shorten long names; `maxLength`, `dryRun`).",
 		parameters: Type.Object({
+			command: Type.Union(
+				[
+					Type.Literal("init"),
+					Type.Literal("list"),
+					Type.Literal("check"),
+					Type.Literal("cleanup"),
+				],
+				{ description: "init | list | check | cleanup" },
+			),
 			board: boardParam,
 			git: Type.Optional(
 				Type.Boolean({
 					description:
-						"Also ignore the board in the parent .gitignore and check it out as a linked worktree on the parent repo's 'fit' branch.",
+						"Use a 'fit' branch worktree and ignore the board in parent .gitignore.",
 				}),
 			),
 			strict: Type.Optional(
-				Type.Boolean({
-					description:
-						'Opt in to Strict mode by writing STRICT containing the quoted spec version (e.g. "0.5").',
-				}),
+				Type.Boolean({ description: "Write quoted STRICT marker (Strict mode)." }),
 			),
 			refreshSpec: Type.Optional(
 				Type.Boolean({
-					description:
-						"Refresh a known vendored FIT_SPEC.md to the current version, preserving any appended local annotations.",
+					description: "Refresh vendored FIT_SPEC.md, keeping annotations.",
 				}),
 			),
-		}),
-		annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await withFileMutationQueue(board, () =>
-					initBoard(board, {
-						git: params.git,
-						strict: params.strict,
-						refreshSpec: params.refreshSpec,
-						resolveGitConflict: (ticket) => chooseGitConflict(ctx, ticket),
-					}),
-				);
-				return makeResult(formatInitResult(result), {
-					ok: true,
-					board,
-					message: `FIT board ready: ${board}`,
-					created: result.created.length > 0,
-					specCreated: result.specCreated,
-					specUpdated: result.specUpdated,
-					specPreserved: result.specPreserved,
-					agentSpecCreated: result.agentSpecCreated,
-					strictCreated: result.strictCreated,
-					strict: result.strict,
-				});
-			});
-		},
-		renderResult: renderToolResult,
-	});
-
-	const listTool = defineTool({
-		name: "fit_list",
-		label: "FIT: list tickets",
-		description:
-			"List FIT tickets with exact ids, deterministic order, and status counts. Order is status (in_progress, open, backlog, closed), then sub-status directories by name, then filename ascending, recursively. Read-only.",
-		promptSnippet: "List FIT tickets with exact ids and status counts.",
-		promptGuidelines: [
-			"Use fit_list to discover exact FIT ticket ids; never guess or fuzzy-match an id in a mutation.",
-		],
-		parameters: Type.Object({
-			board: boardParam,
 			status: Type.Optional(
 				Type.String({
-					description:
-						"Filter by status subtree, for example open or open/project-x. Canonical statuses: open, in_progress, backlog, closed.",
+					description: "Status subtree filter, e.g. open or open/project-x.",
 				}),
 			),
 			limit: Type.Optional(
 				Type.Integer({
 					minimum: 1,
 					maximum: 1000,
-					description: "Maximum tickets to show (default 100).",
+					description: "Max tickets (default 100).",
 				}),
 			),
+			maxLength: Type.Optional(
+				Type.Integer({
+					minimum: 8,
+					maximum: 255,
+					description: "Max filename stem length; default 30.",
+				}),
+			),
+			dryRun: Type.Optional(
+				Type.Boolean({ description: "Preview without changes." }),
+			),
 		}),
-		annotations: { readOnlyHint: true, idempotentHint: true },
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: false,
+		},
+		executionMode: "sequential",
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			return runBoardTool(pi, params, ctx, async (board) => {
-				const { mode, tickets: all } = await readBoard(board);
-				const { counts } = countTickets(all);
-				const filter = params.status?.trim();
-				let filtered = all;
-				if (filter) {
-					const normalized = normalizeStatusPath(filter, {
-						allowExtra: mode.mode === "basic",
-					});
-					const [status, ...rest] = normalized.split("/");
-					const subdir = rest.join("/");
-					filtered = all.filter(
-						(ticket) =>
-							ticket.status === status &&
-							(subdir === "" ||
-								ticket.subdir === subdir ||
-								ticket.subdir.startsWith(`${subdir}/`)),
-					);
+				switch (params.command) {
+					case "init": {
+						const result = await withFileMutationQueue(board, () =>
+							initBoard(board, {
+								git: params.git,
+								strict: params.strict,
+								refreshSpec: params.refreshSpec,
+								resolveGitConflict: (ticket) => chooseGitConflict(ctx, ticket),
+							}),
+						);
+						return makeResult(formatInitResult(result), {
+							ok: true,
+							board,
+							message: `FIT board ready: ${board}`,
+							created: result.created.length > 0,
+							specCreated: result.specCreated,
+							specUpdated: result.specUpdated,
+							specPreserved: result.specPreserved,
+							agentSpecCreated: result.agentSpecCreated,
+							strictCreated: result.strictCreated,
+							strict: result.strict,
+						});
+					}
+					case "list": {
+						const { mode, tickets: all } = await readBoard(board);
+						const { counts } = countTickets(all);
+						const filter = params.status?.trim();
+						let filtered = all;
+						if (filter) {
+							const normalized = normalizeStatusPath(filter, {
+								allowExtra: mode.mode === "basic",
+							});
+							const [status, ...rest] = normalized.split("/");
+							const subdir = rest.join("/");
+							filtered = all.filter(
+								(ticket) =>
+									ticket.status === status &&
+									(subdir === "" ||
+										ticket.subdir === subdir ||
+										ticket.subdir.startsWith(`${subdir}/`)),
+							);
+						}
+						const limit = params.limit ?? 100;
+						const listed = filtered.slice(0, limit);
+						const text = formatList(board, mode, all, listed, counts, {
+							filter: filter || undefined,
+							limit,
+							agentMode: agentModeEnabled(pi),
+						});
+						return makeResult(text, {
+							ok: true,
+							board,
+							message: `${all.length} ticket(s)`,
+							tickets: listed,
+							counts,
+							total: all.length,
+							listed: listed.length,
+							filter,
+							mode: mode.mode,
+							modeVersion: mode.version,
+						});
+					}
+					case "check": {
+						const result = await checkBoard(board);
+						const { text, errors, warnings } = formatCheckResult(board, result);
+						return makeResult(text, {
+							ok: true,
+							board,
+							message:
+								result.issues.length === 0
+									? "Board is clean"
+									: `${errors.length} error(s), ${warnings.length} warning(s)`,
+							total: result.total,
+							counts: result.counts,
+							issues: result.issues.slice(0, 200),
+							issueCount: result.issues.length,
+							mode: result.mode.mode,
+							modeVersion: result.mode.version,
+						});
+					}
+					case "cleanup": {
+						const result = await withFileMutationQueue(board, () =>
+							cleanupTicketNames(board, {
+								maxLength: params.maxLength,
+								dryRun: params.dryRun,
+							}),
+						);
+						const action = result.dryRun ? "Would rename" : "Renamed";
+						return makeResult(formatCleanupResult(board, result), {
+							ok: true,
+							board,
+							message: `${action} ${result.renamed.length} ticket(s)`,
+							changed: !result.dryRun && result.renamed.length > 0,
+							renamed: result.renamed,
+							skipped: result.skipped,
+							maxLength: result.maxLength,
+							dryRun: result.dryRun,
+						});
+					}
+					default:
+						return unknownCommand("fit_board", params.command);
 				}
-				const limit = params.limit ?? 100;
-				const listed = filtered.slice(0, limit);
-				const text = formatList(board, mode, all, listed, counts, {
-					filter: filter || undefined,
-					limit,
-					agentMode: agentModeEnabled(pi),
-				});
-				return makeResult(text, {
-					ok: true,
-					board,
-					message: `${all.length} ticket(s)`,
-					tickets: listed,
-					counts,
-					total: all.length,
-					listed: listed.length,
-					filter,
-					mode: mode.mode,
-					modeVersion: mode.version,
-				});
 			});
 		},
 		renderResult: renderToolResult,
 	});
 
-	const showTool = defineTool({
-		name: "fit_show",
-		label: "FIT: show ticket",
-		description:
-			"Read one FIT ticket by exact id (for example open/03-fix-typo.md). A bare filename or unique short name works when unique. Returns content, parsed frontmatter, body, and a revision hash for safe mutations.",
-		promptSnippet: "Read a FIT ticket and its revision.",
-		promptGuidelines: [
-			"Use fit_show before fit_update or fit_move, then pass the returned revision as expectedRevision to detect concurrent changes.",
-			"fit_show accepts exact ids, unique bare filenames, or unique short names; it never guesses between multiple matches.",
-		],
-		parameters: Type.Object({
-			board: boardParam,
-			id: Type.String({
-				description: "Exact board-relative ticket id, e.g. open/03-fix-typo.md.",
-			}),
+	const ticketInputSchema = Type.Object({
+		content: Type.String({
+			description: "Body: 1-3 sentence summary, then ### sections.",
 		}),
-		annotations: { readOnlyHint: true, idempotentHint: true },
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const ticket = await readTicket(board, params.id);
-				return makeResult(formatShow(ticket), {
-					ok: true,
-					board,
-					message: ticket.id,
-					id: ticket.id,
-					revision: ticket.revision,
-					ticket,
-				});
-			});
-		},
-		renderResult: renderToolResult,
+		slug: Type.Optional(
+			Type.String({
+				description: "Name part; defaults to first 7 words of first sentence.",
+			}),
+		),
+		title: Type.Optional(Type.String({ description: "Alias for slug." })),
+		priority: Type.Optional(
+			Type.Integer({
+				minimum: 0,
+				maximum: MAX_PRIORITY,
+				description: "Filename priority 00-99; default 0.",
+			}),
+		),
+		status: Type.Optional(
+			Type.String({
+				description: "Initial status path starting open/backlog; default open.",
+			}),
+		),
+		project: Type.Optional(
+			Type.String({ description: "Frontmatter project." }),
+		),
+		frontmatter: Type.Optional(frontmatterSchema),
 	});
 
-	const newTool = defineTool({
-		name: "fit_new",
-		label: "FIT: new ticket",
+	const ticketTool = defineTool({
+		name: "fit_ticket",
+		label: "FIT: ticket",
 		description:
-			"Create a FIT ticket in open or backlog. Never overwrites a file; a name collision fails with NAME_TAKEN and a suggested free name. Repeating an identical create is a no-op. Keep a 1-3 sentence summary, then use ### headers; other body shapes return warnings.",
-		promptSnippet: "Create a FIT ticket in open or backlog.",
-		promptGuidelines: [
-			"Use fit_new with a 1-3 sentence summary plus ### sections and a short hyphenated slug; put extra structured data in frontmatter.",
-			"Use fit_new_batch when recording a planned list of tickets at once.",
-			"Do not create ticket files with write or bash; fit_new enforces naming, status, and no-overwrite rules.",
-		],
+			"FIT ticket commands: `show` (exact id, or unique filename/short name; returns revision), `new` (open/backlog; non-overwrite, idempotent), `new_batch` (validates all first), `update` (body/frontmatter/rename; preserves unknown YAML), `move`, `archive` (closed only), `restore`. Pass `expectedRevision` from `show` to update/move/archive; never edit board files directly.",
 		parameters: Type.Object({
+			command: Type.Union(
+				[
+					Type.Literal("show"),
+					Type.Literal("new"),
+					Type.Literal("new_batch"),
+					Type.Literal("update"),
+					Type.Literal("move"),
+					Type.Literal("archive"),
+					Type.Literal("restore"),
+				],
+				{ description: "show | new | new_batch | update | move | archive | restore" },
+			),
 			board: boardParam,
-			content: Type.String({
-				description:
-					"Ticket body: a 1-3 sentence summary, then everything else under ### headers.",
-			}),
+			id: Type.Optional(
+				Type.String({
+					description:
+						"Exact board-relative ticket id (show also accepts unique filename/short name; restore accepts an archive record path).",
+				}),
+			),
+			content: Type.Optional(
+				Type.String({
+					description: "Body: 1-3 sentence summary, then ### sections.",
+				}),
+			),
 			slug: Type.Optional(
 				Type.String({
 					description:
-						"Filename name part. Defaults to the first 7 words of the first sentence of content. Lowercased and hyphenated.",
+						"Name part; defaults to first 7 words of first sentence.",
 				}),
 			),
-			title: Type.Optional(
-				Type.String({ description: "Alias for slug when no slug is supplied." }),
-			),
+			title: Type.Optional(Type.String({ description: "Alias for slug." })),
 			priority: Type.Optional(
 				Type.Integer({
 					minimum: 0,
 					maximum: MAX_PRIORITY,
-					description: "Two-digit filename priority; defaults to 0.",
+					description: "Priority 00-99; default 0 on new.",
 				}),
 			),
 			status: Type.Optional(
 				Type.String({
 					description:
-						"Initial status path starting with open or backlog; defaults to open. Example: open/project-x.",
+						"Status path or destination; defaults to open where applicable.",
 				}),
 			),
 			project: Type.Optional(
-				Type.String({ description: "Frontmatter project name." }),
+				Type.String({ description: "Frontmatter project." }),
 			),
 			frontmatter: Type.Optional(frontmatterSchema),
-		}),
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false,
-		},
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await withFileMutationQueue(board, () =>
-					createTicket({
-						board,
-						content: params.content,
-						slug: params.slug,
-						title: params.title,
-						priority: params.priority,
-						status: params.status,
-						project: params.project,
-						frontmatter: params.frontmatter as
-							| Record<string, FrontmatterValue>
-							| undefined,
-					}),
-				);
-				const action = result.created ? "Created" : "Ticket already existed";
-				const text = `${action}: ${result.ticket.id} (revision ${result.ticket.revision})\nBoard: ${board}${formatWarnings(result.warnings)}`;
-				return makeResult(text, {
-					ok: true,
-					board,
-					message: `${action}: ${result.ticket.id}`,
-					id: result.ticket.id,
-					revision: result.ticket.revision,
-					created: result.created,
-					ticket: result.ticket,
-					warnings: result.warnings,
-				});
-			});
-		},
-		renderResult: renderToolResult,
-	});
-
-	const batchTool = defineTool({
-		name: "fit_new_batch",
-		label: "FIT: new tickets (batch)",
-		description:
-			"Create several FIT tickets from a JSON list of ticket-like objects in one call. Each item accepts content, slug/title, priority, status, and frontmatter, like fit_new. Defaults to open; new tickets must target open or backlog. Never overwrites; collisions fail with NAME_TAKEN. Identical items are idempotent.",
-		promptSnippet: "Create a planned list of FIT tickets in one call.",
-		promptGuidelines: [
-			"Use fit_new_batch when you have planned a course of action and need to record multiple tickets at once.",
-			"Each item is validated before any ticket is written; use fit_new for a single ticket.",
-		],
-		parameters: Type.Object({
-			board: boardParam,
-			tickets: Type.Array(
-				Type.Object({
-					content: Type.String({
-						description:
-							"Ticket body: a 1-3 sentence summary, then everything else under ### headers.",
-					}),
-					slug: Type.Optional(
-						Type.String({
-							description:
-								"Filename name part. Defaults to the first 7 words of the first sentence of content. Lowercased and hyphenated.",
-						}),
-					),
-					title: Type.Optional(
-						Type.String({ description: "Alias for slug when no slug is supplied." }),
-					),
-					priority: Type.Optional(
-						Type.Integer({
-							minimum: 0,
-							maximum: MAX_PRIORITY,
-							description: "Two-digit filename priority; defaults to 0.",
-						}),
-					),
-					status: Type.Optional(
-						Type.String({
-							description:
-								"Initial status path starting with open or backlog; defaults to open. Example: open/project-x.",
-						}),
-					),
-					project: Type.Optional(
-						Type.String({ description: "Frontmatter project name." }),
-					),
-					frontmatter: Type.Optional(frontmatterSchema),
+			tickets: Type.Optional(
+				Type.Array(ticketInputSchema, {
+					description: "Ticket objects, same fields as new.",
 				}),
-				{ description: "JSON list of ticket-like objects to create." },
 			),
-		}),
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false,
-		},
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await withFileMutationQueue(board, () =>
-					createTickets({
-						board,
-						tickets: params.tickets.map((ticket) => ({
-							...ticket,
-							frontmatter: ticket.frontmatter as
-								| Record<string, FrontmatterValue>
-								| undefined,
-						})),
-					}),
-				);
-				const createdCount = result.tickets.filter((ticket) => ticket.created).length;
-				const existingCount = result.tickets.length - createdCount;
-				const lines = [
-					`FIT board: ${board}`,
-					`Created ${createdCount} ticket(s); ${existingCount} already existed.`,
-				];
-				for (const ticket of result.tickets) {
-					lines.push(
-						`${ticket.created ? "+" : "="} ${ticket.ticket.id} (revision ${ticket.ticket.revision})`,
-					);
-				}
-				return makeResult(`${lines.join("\n")}${formatWarnings(result.warnings)}`, {
-					ok: true,
-					board,
-					message: `Created ${createdCount} ticket(s)${existingCount ? `, ${existingCount} already existed` : ""}`,
-					created: createdCount > 0,
-					createdCount,
-					existingCount,
-					tickets: result.tickets.map((ticket) => ticket.ticket),
-					warnings: result.warnings,
-				});
-			});
-		},
-		renderResult: renderToolResult,
-	});
-
-	const updateTool = defineTool({
-		name: "fit_update",
-		label: "FIT: update ticket",
-		description:
-			"Update a FIT ticket body or top-level frontmatter fields without touching unrelated YAML. Body changes keep a 1-3 sentence summary and ### sections. Never deletes a ticket or overwrites another file. Pass expectedRevision from fit_show to fail safely if the ticket changed.",
-		promptSnippet: "Update a FIT ticket body/frontmatter safely.",
-		promptGuidelines: [
-			"Use fit_update instead of edit on ticket files; it preserves unknown frontmatter YAML and refuses stale writes.",
-			"Pass expectedRevision from fit_show when updating a ticket you read earlier.",
-		],
-		parameters: Type.Object({
-			board: boardParam,
-			id: Type.String({ description: "Exact board-relative ticket id." }),
-			body: Type.Optional(Type.String({ description: "New ticket body, or text to append." })),
+			body: Type.Optional(
+				Type.String({ description: "New body or append text." }),
+			),
 			bodyMode: Type.Optional(
 				Type.Union([Type.Literal("replace"), Type.Literal("append")], {
 					description: "replace (default) or append.",
 				}),
 			),
-			set: Type.Optional(
-				frontmatterSchema,
-			),
+			set: Type.Optional(frontmatterSchema),
 			unset: Type.Optional(
 				Type.Array(Type.String(), {
-					description: "Top-level frontmatter keys to remove.",
+					description: "Frontmatter keys to remove.",
 				}),
-			),
-			project: Type.Optional(
-				Type.String({ description: "Set the frontmatter project name." }),
-			),
-			priority: Type.Optional(
-				Type.Integer({
-					minimum: 0,
-					maximum: MAX_PRIORITY,
-					description: "Rename the ticket with this priority (00-99).",
-				}),
-			),
-			slug: Type.Optional(
-				Type.String({ description: "Rename the ticket with this name part." }),
 			),
 			expectedRevision: Type.Optional(
 				Type.String({
-					description:
-						"Revision from fit_show. The update fails if the ticket no longer matches.",
-				}),
-			),
-		}),
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false,
-		},
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await withFileMutationQueue(board, () =>
-					updateTicket({
-						board,
-						id: params.id,
-						body: params.body,
-						bodyMode: params.bodyMode,
-						set: params.set as Record<string, FrontmatterValue> | undefined,
-						unset: params.unset,
-						project: params.project,
-						priority: params.priority,
-						slug: params.slug,
-						expectedRevision: params.expectedRevision,
-					}),
-				);
-				const renamed =
-					result.previousId !== result.ticket.id
-						? `\nRenamed: ${result.previousId} -> ${result.ticket.id}`
-						: "";
-				const text = result.changed
-					? `Updated ${result.ticket.id} (revision ${result.ticket.revision})${renamed}${formatWarnings(result.warnings)}`
-					: `No change: ${result.ticket.id} (revision ${result.ticket.revision})`;
-				return makeResult(text, {
-					ok: true,
-					board,
-					message: result.changed ? `Updated ${result.ticket.id}` : `No change: ${result.ticket.id}`,
-					id: result.ticket.id,
-					previousId: result.previousId,
-					revision: result.ticket.revision,
-					changed: result.changed,
-					ticket: result.ticket,
-					warnings: result.warnings,
-				});
-			});
-		},
-		renderResult: renderToolResult,
-	});
-
-	const moveTool = defineTool({
-		name: "fit_move",
-		label: "FIT: move ticket",
-		description:
-			"Move a FIT ticket to another status directory. A top-level status keeps the ticket's project subdirectory; an explicit subtree such as closed/project-x wins. Basic boards allow extra top-level statuses, while Strict boards allow only the canonical four. Closing a non-inline board writes completed and commits the board branch. Never overwrites; collisions fail with NAME_TAKEN. Idempotent and revision-checked.",
-		promptSnippet: "Move a FIT ticket between status directories.",
-		promptGuidelines: [
-			"Use fit_move rather than renaming or moving ticket files with bash.",
-			"FIT lifecycle: open/backlog -> in_progress while working -> closed when finished.",
-		],
-		parameters: Type.Object({
-			board: boardParam,
-			id: Type.String({ description: "Exact board-relative ticket id." }),
-			status: Type.String({
-				description:
-					"Target status path: open, in_progress, backlog, closed, or a subtree such as closed/project-x.",
-			}),
-			priority: Type.Optional(
-				Type.Integer({ minimum: 0, maximum: MAX_PRIORITY, description: "Also set the two-digit priority (00-99) in the filename." }),
-			),
-			slug: Type.Optional(
-				Type.String({ description: "Also rename the ticket's short-name part." }),
-			),
-			expectedRevision: Type.Optional(
-				Type.String({
-					description:
-						"Revision from fit_show. The move fails if the ticket no longer matches.",
-				}),
-			),
-		}),
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false,
-		},
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await withFileMutationQueue(board, () =>
-					moveTicket({
-						board,
-						id: params.id,
-						status: params.status,
-						priority: params.priority,
-						slug: params.slug,
-						expectedRevision: params.expectedRevision,
-					}),
-				);
-				const text = result.changed
-					? `Moved ${result.fromId} -> ${result.toId} (revision ${result.ticket.revision})`
-					: `Already at ${result.toId} (revision ${result.ticket.revision})`;
-				return makeResult(text, {
-					ok: true,
-					board,
-					message: result.changed
-						? `Moved ${result.fromId} -> ${result.toId}`
-						: `Already at ${result.toId}`,
-					id: result.toId,
-					previousId: result.fromId,
-					toId: result.toId,
-					revision: result.ticket.revision,
-					changed: result.changed,
-					ticket: result.ticket,
-				});
-			});
-		},
-		renderResult: renderToolResult,
-	});
-
-	const cleanupTool = defineTool({
-		name: "fit_cleanup",
-		label: "FIT: clean ticket filenames",
-		description:
-			"Truncate excessively long FIT ticket filenames. Only the filename changes; status, subdirectory, priority, frontmatter, and body are preserved. Existing names are never overwritten, collisions get suffixes, and dryRun previews the renames. Default maximum stem length is 30 characters (excluding .md).",
-		promptSnippet: "Truncate excessively long FIT ticket filenames.",
-		promptGuidelines: [
-			"Use fit_cleanup when ticket filenames are too long; pass maxLength to override the default 30-character stem limit.",
-			"Use dryRun: true first if you want to preview renames before changing the board.",
-		],
-		parameters: Type.Object({
-			board: boardParam,
-			maxLength: Type.Optional(
-				Type.Integer({
-					minimum: 8,
-					maximum: 255,
-					description: `Maximum filename stem length excluding .md (default ${DEFAULT_MAX_TICKET_NAME_CHARS}).`,
-				}),
-			),
-			dryRun: Type.Optional(
-				Type.Boolean({ description: "Preview renames without modifying the board." }),
-			),
-		}),
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false,
-		},
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await withFileMutationQueue(board, () =>
-					cleanupTicketNames(board, {
-						maxLength: params.maxLength,
-						dryRun: params.dryRun,
-					}),
-				);
-				const action = result.dryRun ? "Would rename" : "Renamed";
-				return makeResult(formatCleanupResult(board, result), {
-					ok: true,
-					board,
-					message: `${action} ${result.renamed.length} ticket(s)`,
-					changed: !result.dryRun && result.renamed.length > 0,
-					renamed: result.renamed,
-					skipped: result.skipped,
-					maxLength: result.maxLength,
-					dryRun: result.dryRun,
-				});
-			});
-		},
-		renderResult: renderToolResult,
-	});
-
-	const archiveTool = defineTool({
-		name: "fit_archive",
-		label: "FIT: archive ticket",
-		description:
-			"Append a closed ticket to closed/archive.txt as a fenced archive record, then remove the ticket file. Archived tickets are excluded from name uniqueness. Revision-checked and non-overwriting.",
-		promptSnippet: "Archive a closed FIT ticket.",
-		promptGuidelines: [
-			"Use fit_archive only for closed tickets; it appends to closed/archive.txt and removes the ticket file.",
-		],
-		parameters: Type.Object({
-			board: boardParam,
-			id: Type.String({ description: "Exact board-relative ticket id, e.g. closed/03-fix-typo.md." }),
-			expectedRevision: Type.Optional(
-				Type.String({
-					description:
-						"Revision from fit_show. The archive fails if the ticket no longer matches.",
+					description: "Revision from show; fails if stale.",
 				}),
 			),
 		}),
@@ -1854,124 +1599,194 @@ export default function (pi: ExtensionAPI) {
 		executionMode: "sequential",
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await withFileMutationQueue(board, () =>
-					archiveTicket({
-						board,
-						id: params.id,
-						expectedRevision: params.expectedRevision,
-					}),
-				);
-				return makeResult(
-					`Archived ${result.archivedId} as ${result.recordPath} in ${result.archivePath}`,
-					{
-						ok: true,
-						board,
-						message: `Archived ${result.archivedId}`,
-						id: result.archivedId,
-						revision: result.revision,
-						recordPath: result.recordPath,
-						archivePath: result.archivePath,
-					},
-				);
+				switch (params.command) {
+					case "show": {
+						const id = requireStringParam("show", "id", params.id);
+						const ticket = await readTicket(board, id);
+						return makeResult(formatShow(ticket), {
+							ok: true,
+							board,
+							message: ticket.id,
+							id: ticket.id,
+							revision: ticket.revision,
+							ticket,
+						});
+					}
+					case "new": {
+						const content = requireStringParam("new", "content", params.content);
+						const result = await withFileMutationQueue(board, () =>
+							createTicket({
+								board,
+								content,
+								slug: params.slug,
+								title: params.title,
+								priority: params.priority,
+								status: params.status,
+								project: params.project,
+								frontmatter: params.frontmatter as
+									| Record<string, FrontmatterValue>
+									| undefined,
+							}),
+						);
+						const action = result.created ? "Created" : "Ticket already existed";
+						const text = `${action}: ${result.ticket.id} (revision ${result.ticket.revision})\nBoard: ${board}${formatWarnings(result.warnings)}`;
+						return makeResult(text, {
+							ok: true,
+							board,
+							message: `${action}: ${result.ticket.id}`,
+							id: result.ticket.id,
+							revision: result.ticket.revision,
+							created: result.created,
+							ticket: result.ticket,
+							warnings: result.warnings,
+						});
+					}
+					case "new_batch": {
+						const tickets = requireArrayParam<
+							Parameters<typeof createTickets>[0]["tickets"][number]
+						>("new_batch", "tickets", params.tickets);
+						const result = await withFileMutationQueue(board, () =>
+							createTickets({ board, tickets }),
+						);
+						const createdCount = result.tickets.filter((ticket) => ticket.created).length;
+						const existingCount = result.tickets.length - createdCount;
+						const lines = [
+							`FIT board: ${board}`,
+							`Created ${createdCount} ticket(s); ${existingCount} already existed.`,
+						];
+						for (const ticket of result.tickets) {
+							lines.push(
+								`${ticket.created ? "+" : "="} ${ticket.ticket.id} (revision ${ticket.ticket.revision})`,
+							);
+						}
+						return makeResult(`${lines.join("\n")}${formatWarnings(result.warnings)}`, {
+							ok: true,
+							board,
+							message: `Created ${createdCount} ticket(s)${existingCount ? `, ${existingCount} already existed` : ""}`,
+							created: createdCount > 0,
+							createdCount,
+							existingCount,
+							tickets: result.tickets.map((ticket) => ticket.ticket),
+							warnings: result.warnings,
+						});
+					}
+					case "update": {
+						const id = requireStringParam("update", "id", params.id);
+						const result = await withFileMutationQueue(board, () =>
+							updateTicket({
+								board,
+								id,
+								body: params.body,
+								bodyMode: params.bodyMode,
+								set: params.set as Record<string, FrontmatterValue> | undefined,
+								unset: params.unset,
+								project: params.project,
+								priority: params.priority,
+								slug: params.slug,
+								expectedRevision: params.expectedRevision,
+							}),
+						);
+						const renamed =
+							result.previousId !== result.ticket.id
+								? `\nRenamed: ${result.previousId} -> ${result.ticket.id}`
+								: "";
+						const text = result.changed
+							? `Updated ${result.ticket.id} (revision ${result.ticket.revision})${renamed}${formatWarnings(result.warnings)}`
+							: `No change: ${result.ticket.id} (revision ${result.ticket.revision})`;
+						return makeResult(text, {
+							ok: true,
+							board,
+							message: result.changed
+								? `Updated ${result.ticket.id}`
+								: `No change: ${result.ticket.id}`,
+							id: result.ticket.id,
+							previousId: result.previousId,
+							revision: result.ticket.revision,
+							changed: result.changed,
+							ticket: result.ticket,
+							warnings: result.warnings,
+						});
+					}
+					case "move": {
+						const id = requireStringParam("move", "id", params.id);
+						const status = requireStringParam("move", "status", params.status);
+						const result = await withFileMutationQueue(board, () =>
+							moveTicket({
+								board,
+								id,
+								status,
+								priority: params.priority,
+								slug: params.slug,
+								expectedRevision: params.expectedRevision,
+							}),
+						);
+						const text = result.changed
+							? `Moved ${result.fromId} -> ${result.toId} (revision ${result.ticket.revision})`
+							: `Already at ${result.toId} (revision ${result.ticket.revision})`;
+						return makeResult(text, {
+							ok: true,
+							board,
+							message: result.changed
+								? `Moved ${result.fromId} -> ${result.toId}`
+								: `Already at ${result.toId}`,
+							id: result.toId,
+							previousId: result.fromId,
+							toId: result.toId,
+							revision: result.ticket.revision,
+							changed: result.changed,
+							ticket: result.ticket,
+						});
+					}
+					case "archive": {
+						const id = requireStringParam("archive", "id", params.id);
+						const result = await withFileMutationQueue(board, () =>
+							archiveTicket({
+								board,
+								id,
+								expectedRevision: params.expectedRevision,
+							}),
+						);
+						return makeResult(
+							`Archived ${result.archivedId} as ${result.recordPath} in ${result.archivePath}`,
+							{
+								ok: true,
+								board,
+								message: `Archived ${result.archivedId}`,
+								id: result.archivedId,
+								revision: result.revision,
+								recordPath: result.recordPath,
+								archivePath: result.archivePath,
+							},
+						);
+					}
+					case "restore": {
+						const id = requireStringParam("restore", "id", params.id);
+						const result = await withFileMutationQueue(board, () =>
+							restoreArchivedTicket({ board, id, status: params.status }),
+						);
+						return makeResult(
+							`Restored ${result.fromRecord} -> ${result.ticket.id} (revision ${result.ticket.revision}); ${result.remainingRecords} record(s) remain.`,
+							{
+								ok: true,
+								board,
+								message: `Restored ${result.ticket.id}`,
+								id: result.ticket.id,
+								revision: result.ticket.revision,
+								fromRecord: result.fromRecord,
+								remainingRecords: result.remainingRecords,
+							},
+						);
+					}
+					default:
+						return unknownCommand("fit_ticket", params.command);
+				}
 			});
 		},
 		renderResult: renderToolResult,
 	});
 
-	const restoreTool = defineTool({
-		name: "fit_restore",
-		label: "FIT: restore archived ticket",
-		description:
-			"Restore one fenced record from closed/archive.txt into a new ticket under a status directory (default open), then remove the record. Rejects name collisions with active tickets.",
-		promptSnippet: "Restore an archived FIT ticket.",
-		promptGuidelines: [
-			"Use fit_restore with an archived record path; it recreates the ticket and removes the archive record.",
-		],
-		parameters: Type.Object({
-			board: boardParam,
-			id: Type.String({
-				description:
-					"Archived record path, with or without the board prefix, e.g. fit/closed/03-fix-typo.md.",
-			}),
-			status: Type.Optional(
-				Type.String({ description: "Destination status path; defaults to open." }),
-			),
-		}),
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false,
-		},
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await withFileMutationQueue(board, () =>
-					restoreArchivedTicket({ board, id: params.id, status: params.status }),
-				);
-				return makeResult(
-					`Restored ${result.fromRecord} -> ${result.ticket.id} (revision ${result.ticket.revision}); ${result.remainingRecords} record(s) remain.`,
-					{
-						ok: true,
-						board,
-						message: `Restored ${result.ticket.id}`,
-						id: result.ticket.id,
-						revision: result.ticket.revision,
-						fromRecord: result.fromRecord,
-						remainingRecords: result.remainingRecords,
-					},
-				);
-			});
-		},
-		renderResult: renderToolResult,
-	});
-
-	const checkTool = defineTool({
-		name: "fit_check",
-		label: "FIT: check board",
-		description:
-			"Validate a FIT board without modifying it. Basic rules always run; Strict rules run only with a STRICT marker. Covers status dirs, ticket placement, filename format and safety, priority 00-99, short-name uniqueness and length, body shape, frontmatter, single in_progress, archive records, and stray root Markdown. Read-only.",
-		promptSnippet: "Validate FIT board integrity and conventions.",
-		promptGuidelines: [
-			"Use fit_check after bulk changes or when a board looks inconsistent; it reports issues but never fixes them automatically.",
-		],
-		parameters: Type.Object({ board: boardParam }),
-		annotations: { readOnlyHint: true, idempotentHint: true },
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return runBoardTool(pi, params, ctx, async (board) => {
-				const result = await checkBoard(board);
-				const { text, errors, warnings } = formatCheckResult(board, result);
-				return makeResult(text, {
-					ok: true,
-					board,
-					message:
-						result.issues.length === 0
-							? "Board is clean"
-							: `${errors.length} error(s), ${warnings.length} warning(s)`,
-					total: result.total,
-					counts: result.counts,
-					issues: result.issues.slice(0, 200),
-					issueCount: result.issues.length,
-					mode: result.mode.mode,
-					modeVersion: result.mode.version,
-				});
-			});
-		},
-		renderResult: renderToolResult,
-	});
-
-	pi.registerTool(initTool);
-	pi.registerTool(listTool);
-	pi.registerTool(showTool);
-	pi.registerTool(newTool);
-	pi.registerTool(batchTool);
-	pi.registerTool(updateTool);
-	pi.registerTool(moveTool);
-	pi.registerTool(cleanupTool);
-	pi.registerTool(archiveTool);
-	pi.registerTool(restoreTool);
-	pi.registerTool(checkTool);
-
+	pi.registerTool(boardTool);
+	pi.registerTool(ticketTool);
 	// -------------------------------------------------------------------------
 	// Human command: fuzzy matching is allowed here only.
 	// -------------------------------------------------------------------------
@@ -2830,7 +2645,7 @@ function fitHelp(board: string): string {
 		"Flags: review stops for human review; nogrill skips clarifying questions; autocommit commits each ticket.",
 		"Defaults: --fit-review/FIT_REVIEW, --fit-nogrill/FIT_NOGRILL, --fit-plan/FIT_PLAN.",
 		"Statuses: open, in_progress, backlog, closed.",
-		"Queries are fuzzy for humans; agents use exact-id fit_* tools.",
+		"Queries are fuzzy for humans; agents use exact-id fit_board/fit_ticket commands.",
 	].join("\n");
 }
 
@@ -3002,7 +2817,7 @@ function applyAgentModeAction(
 	const board = resolveBoard(configuredBoard(pi), ctx.cwd);
 	ctx.ui.notify(
 		enabled
-			? `Planner mode is on. This session is for planning FIT tickets; mutations are limited to the FIT board through fit_* tools and shell commands must be read-only.\nBoard: ${board}`
+			? `Planner mode is on. This session is for planning FIT tickets; mutations are limited to the FIT board through fit_board/fit_ticket and shell commands must be read-only.\nBoard: ${board}`
 			: "Planner mode is off. Normal tool access restored.",
 		enabled ? "warning" : "info",
 	);
