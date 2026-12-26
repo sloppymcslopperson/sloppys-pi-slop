@@ -1,9 +1,10 @@
 /**
- * Generic A2UI v1.0 surface builder and panel transport.
+ * Generic A2UI v1.0 surface builder and transport interface.
  *
- * This module knows nothing about FIT. It builds plain JSON for the Basic
- * catalog and adapts a host's optional `ui.panel(payload)` bridge, so a surface
- * consumer can render or replace it without importing an A2UI runtime.
+ * This module knows nothing about FIT or any specific panel host. It builds
+ * plain JSON for the Basic catalog and sends it through an injected transport,
+ * so a surface consumer can render or replace it without importing an A2UI
+ * runtime or a host client.
  */
 
 export const A2UI_MODE = "a2ui";
@@ -47,14 +48,16 @@ export interface A2uiPanelPayload {
 }
 
 export interface A2uiPanelOptions {
-	timeout?: number;
 	signal?: AbortSignal;
 }
 
-export type A2uiPanelFn = (
-	payload: A2uiPanelPayload,
-	options?: A2uiPanelOptions,
-) => Promise<unknown>;
+/** Transport-agnostic blocking panel interface consumed by A2UI helpers. */
+export interface A2uiPanelTransport {
+	request(
+		payload: A2uiPanelPayload,
+		options?: A2uiPanelOptions,
+	): Promise<unknown>;
+}
 
 export interface A2uiPanelAction {
 	name: string;
@@ -233,13 +236,6 @@ export class A2uiSurface {
 	}
 }
 
-/** Return the host's panel bridge when it exposes one. */
-export function panelFor(ui: unknown): A2uiPanelFn | undefined {
-	if (!ui || typeof ui !== "object") return undefined;
-	const panel = (ui as { panel?: unknown }).panel;
-	return typeof panel === "function" ? (panel.bind(ui) as A2uiPanelFn) : undefined;
-}
-
 export function parseA2uiAction(raw: unknown): A2uiPanelAction | undefined {
 	let value = raw;
 	if (typeof value === "string") {
@@ -278,20 +274,23 @@ export function actionContextString(
 }
 
 /**
- * Send a surface and decode the host's action. A missing answer is a dismissal;
- * a thrown or unreadable answer is reported so the caller can fall back.
+ * Send a surface through an injected transport and decode its action. A missing
+ * answer is a dismissal; an unavailable transport or thrown/unreadable answer is
+ * reported so the caller can fall back.
  */
 export async function requestA2uiAction(
-	ui: unknown,
+	transport: A2uiPanelTransport | undefined,
 	payload: A2uiPanelPayload,
-	options?: A2uiPanelOptions,
+	options: A2uiPanelOptions = {},
 ): Promise<A2uiPanelOutcome> {
-	const panel = panelFor(ui);
-	if (!panel) return { kind: "unavailable" };
+	if (!transport) return { kind: "unavailable" };
 	let raw: unknown;
 	try {
-		raw = await panel(payload, options);
+		raw = await transport.request(payload, options);
 	} catch (error) {
+		if (error instanceof Error && error.name === "PanelUnavailableError") {
+			return { kind: "unavailable" };
+		}
 		return {
 			kind: "error",
 			error: error instanceof Error ? error.message : String(error),

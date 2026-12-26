@@ -117,32 +117,46 @@ describe("A2UI panel transport", () => {
 		assert.equal(actionContextString(action, "missing"), undefined);
 	});
 
-	it("adapts a host panel, a missing panel, dismissal, and errors", async () => {
+	it("adapts an injected transport, a missing transport, dismissal, and errors", async () => {
 		const payload = new A2uiSurface({ surfaceId: "demo", title: "Demo" })
 			.text("root", "Root")
 			.build();
 
+		let seen: { payload: unknown; signal: AbortSignal | undefined } | undefined;
+		const controller = new AbortController();
 		const action = await requestA2uiAction(
-			{ panel: async () => ({ name: "show", context: { ticketId: "open/00-a.md" } }) },
+			{
+				async request(received, options) {
+					seen = { payload: received, signal: options?.signal };
+					return { name: "show", context: { ticketId: "open/00-a.md" } };
+				},
+			},
 			payload,
+			{ signal: controller.signal },
 		);
 		assert.equal(action.kind, "action");
 		if (action.kind === "action") {
 			assert.equal(actionContextString(action.action, "ticketId"), "open/00-a.md");
 		}
+		assert.equal(seen?.payload, payload);
+		assert.equal(seen?.signal, controller.signal);
 
-		assert.deepEqual(await requestA2uiAction({}, payload), { kind: "unavailable" });
+		assert.deepEqual(await requestA2uiAction(undefined, payload), { kind: "unavailable" });
 		assert.deepEqual(
-			await requestA2uiAction({ panel: async () => ({ cancelled: true }) }, payload),
+			await requestA2uiAction(
+				{ request: async () => ({ cancelled: true }) },
+				payload,
+			),
 			{ kind: "cancelled" },
 		);
-		assert.deepEqual(await requestA2uiAction({ panel: async () => undefined }, payload), {
-			kind: "cancelled",
-		});
+		assert.deepEqual(
+			await requestA2uiAction({ request: async () => undefined }, payload),
+			{ kind: "cancelled" },
+		);
 
 		const failed = await requestA2uiAction(
 			{
-				panel: async () => {
+				request: async () => {
 					throw new Error("boom");
 				},
 			},
@@ -150,7 +164,22 @@ describe("A2UI panel transport", () => {
 		);
 		assert.deepEqual(failed, { kind: "error", error: "boom" });
 
-		const unreadable = await requestA2uiAction({ panel: async () => "nope" }, payload);
+		const unavailable = await requestA2uiAction(
+			{
+				request: async () => {
+					const error = new Error("gone");
+					error.name = "PanelUnavailableError";
+					throw error;
+				},
+			},
+			payload,
+		);
+		assert.deepEqual(unavailable, { kind: "unavailable" });
+
+		const unreadable = await requestA2uiAction(
+			{ request: async () => "nope" },
+			payload,
+		);
 		assert.equal(unreadable.kind, "error");
 	});
 });

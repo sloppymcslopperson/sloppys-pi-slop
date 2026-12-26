@@ -434,18 +434,21 @@ Fuzzy matching lives here only. If several tickets match and a TUI is available,
 `/fit` shows a picker. Without a UI it prints the candidates instead of choosing
 one.
 
-When the host provides an A2UI panel bridge (`ctx.ui.panel`), `/fit` and
-`/fit list` open an interactive board browser instead of a text notification.
-Tickets are grouped into per-status tabs, and each card can inspect, start, or
-close a ticket. The board header has a New ticket button, even on an empty board.
-Open and backlog cards also have a checkbox; the board footer has an Autocommit
-checkbox and a Work action. Work runs exactly the checked queue in status order
-(`in_progress`, then checked `open`, then checked `backlog`), and always includes
-every in-progress ticket first. `/fit show` opens a ticket detail surface with
-its metadata, frontmatter, body, and the same actions, plus New from copy. The
-panel is a presentation layer: the same deterministic board operations still do
-the writes. Hosts without a panel keep the existing notification and picker
-behavior.
+When a panel transport is available, `/fit` and `/fit list` open an interactive
+board browser instead of a text notification. That works with pixip's direct
+extension channel (`PIXIP_DAEMON_URL` + `PIXIP_SESSION_TOKEN`), an injected
+channel, or a host that still provides the legacy `ctx.ui.panel` bridge, so it
+works with stock Pi under pixip and alternate RPC hosts without requiring a
+custom host panel method. Tickets are grouped into per-status tabs, and each
+card can inspect, start, or close a ticket. The board header has a New ticket
+button, even on an empty board. Open and backlog cards also have a checkbox; the
+board footer has an Autocommit checkbox and a Work action. Work runs exactly the
+checked queue in status order (`in_progress`, then checked `open`, then checked
+`backlog`), and always includes every in-progress ticket first. `/fit show` opens
+a ticket detail surface with its metadata, frontmatter, body, and the same
+actions, plus New from copy. The panel is a presentation layer: the same
+deterministic board operations still do the writes. Hosts without a panel keep
+the existing notification and picker behavior.
 
 | Command | What it does |
 | --- | --- |
@@ -468,14 +471,27 @@ behavior.
 
 ### A2UI board and ticket panels
 
-`src/a2ui.ts` is a generic A2UI v1.0 surface builder and panel adapter with no
-FIT-specific code. It emits plain JSON for the Basic catalog, checks that
-component ids are unique, and decodes the host's action response. `src/board-surface.ts`
-maps board data onto that builder for the board browser and ticket detail views.
-The generated payload is `{title, mode: "a2ui", surfaceId, messages}` with one
-`createSurface` message.
+`src/a2ui.ts` is a generic A2UI v1.0 surface builder and transport interface
+with no FIT- or host-specific code. It emits plain JSON for the Basic catalog,
+checks that component ids are unique, and decodes the panel's action response
+through an injected `A2uiPanelTransport`. `src/board-surface.ts` maps board data
+onto that builder for the board browser and ticket detail views. The generated
+payload is `{title, mode: "a2ui", surfaceId, messages}` with one `createSurface`
+message.
 
-Bare `/fit new` (and `/fit add`) opens a new-ticket form when the panel bridge is
+`src/panel-transport.ts` is the only host-aware layer. It resolves a panel
+transport through the shared `pixip-panel` client, whose small source file is
+vendored at `src/vendor/pixip-panel.ts` so standalone `pi install` works without
+a separate pixip checkout or npm dependency. Transport resolution order is: an
+injected channel, the direct pixip endpoint when `PIXIP_DAEMON_URL` and
+`PIXIP_SESSION_TOKEN` are present, then legacy `ctx.ui.panel` when the host
+exposes it. The direct endpoint posts opaque payloads to
+`POST /api/extension/ui` with bearer auth and returns the raw action or a
+cancellation; FIT never requires a custom `panel` capability from the host and
+keeps the host adapter isolated so a future native Pi A2UI integration can be
+added or swapped without touching the A2UI builder or command flow.
+
+Bare `/fit new` (and `/fit add`) opens a new-ticket form when a panel transport is
 available. The form binds status (open or backlog), an optional subdirectory,
 priority, title, body, and dynamic key/value frontmatter rows to its data model.
 Add row appends a pair, each row has a remove control, and Create submits the
@@ -488,6 +504,12 @@ nulls, numbers, and JSON scalar arrays; everything else stays a string. New from
 copy prefills status, subdirectory, priority, body, and frontmatter, but leaves
 the title to derive from the copied body so the user can make it unique. Without
 a panel, bare `/fit new` keeps the existing missing-content usage error.
+
+There is no local panel timeout: the hub owns the pending-panel lifetime and
+caller abort signals are forwarded through the shared client. If the panel
+transport disappears or fails while a command is running, the command falls back
+to its existing text notification/usage path after notifying the user, so it
+never leaves the command stuck.
 
 Panel actions are intentionally small:
 
@@ -505,8 +527,9 @@ Panel actions are intentionally small:
 
 The plugin has no A2UI runtime dependency. The official `@a2ui/web_core` package
 is a dev dependency used only to validate generated messages in tests. A missing
-panel, an unreadable action, or a host error falls back to a notification rather
-than leaving the command stuck.
+panel or a failed panel falls back to the command's existing text path rather
+than leaving the command stuck. Keep `src/vendor/pixip-panel.ts` in sync with the
+shared client from the pixip checkout when that client changes.
 
 ### Starting and continuing work
 

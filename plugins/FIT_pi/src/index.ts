@@ -51,10 +51,14 @@ import {
 } from "./fit.ts";
 import {
 	actionContextString,
-	panelFor,
 	requestA2uiAction,
 	type A2uiPanelAction,
 } from "./a2ui.ts";
+import {
+	resolvePanelTransport,
+	type FitPanelOptions,
+	type FitPanelTransport,
+} from "./panel-transport.ts";
 import {
 	BOARD_MOVE_ACTION,
 	BOARD_NEW_ACTION,
@@ -1154,7 +1158,12 @@ export function buildRunMessage(
 	return lines.join("\n");
 }
 
-export default function (pi: ExtensionAPI) {
+export interface FitExtensionOptions {
+	panel?: FitPanelOptions;
+}
+
+export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions = {}) {
+	const panelOptions = extensionOptions.panel ?? {};
 	pi.registerFlag("fit-dir", {
 		type: "string",
 		description: "FIT board directory (default: ./fit)",
@@ -1852,12 +1861,19 @@ export default function (pi: ExtensionAPI) {
 
 				if (command === "list" || command === "ls" || input === "") {
 					const filter = rest.join(" ");
-					if (panelFor(ctx.ui)) {
-						await runFitPanel(pi, ctx, board, {
-							kind: "board",
-							filter: filter || undefined,
-						});
-						return;
+					const panel = resolvePanelTransport(ctx, panelOptions);
+					if (panel) {
+						const result = await runFitPanel(
+							pi,
+							ctx,
+							board,
+							{
+								kind: "board",
+								filter: filter || undefined,
+							},
+							panel,
+						);
+						if (result === "done") return;
 					}
 					const { mode, tickets: all } = await readBoard(board);
 					const { counts } = countTickets(all);
@@ -1988,9 +2004,16 @@ export default function (pi: ExtensionAPI) {
 							return;
 						}
 						const ticket = await readTicket(board, inProgress[0].id);
-						if (panelFor(ctx.ui)) {
-							await runFitPanel(pi, ctx, board, { kind: "ticket", id: ticket.id });
-							return;
+						const panel = resolvePanelTransport(ctx, panelOptions);
+						if (panel) {
+							const result = await runFitPanel(
+								pi,
+								ctx,
+								board,
+								{ kind: "ticket", id: ticket.id },
+								panel,
+							);
+							if (result === "done") return;
 						}
 						ctx.ui.notify(formatShow(ticket), "info");
 						return;
@@ -1999,9 +2022,16 @@ export default function (pi: ExtensionAPI) {
 					const selected = await pickTicket(ctx, all, query);
 					if (!selected) return;
 					const ticket = await readTicket(board, selected.id);
-					if (panelFor(ctx.ui)) {
-						await runFitPanel(pi, ctx, board, { kind: "ticket", id: ticket.id });
-						return;
+					const panel = resolvePanelTransport(ctx, panelOptions);
+					if (panel) {
+						const result = await runFitPanel(
+							pi,
+							ctx,
+							board,
+							{ kind: "ticket", id: ticket.id },
+							panel,
+						);
+						if (result === "done") return;
 					}
 					ctx.ui.notify(formatShow(ticket), "info");
 					return;
@@ -2532,12 +2562,18 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				if (command === "new" || command === "add") {
-					if (rest.length === 0 && panelFor(ctx.ui)) {
-						notifyNewTicketResult(
-							ctx,
-							await runNewTicketPanel(ctx, board),
-						);
-						return;
+					if (rest.length === 0) {
+						const panel = resolvePanelTransport(ctx, panelOptions);
+						if (panel) {
+							const result = await runNewTicketPanel(
+								ctx,
+								board,
+								initialNewTicketState(),
+								panel,
+							);
+							notifyNewTicketResult(ctx, result);
+							if (result.kind !== "unavailable" && result.kind !== "error") return;
+						}
 					}
 					const status = rest[0] ?? "open";
 					const priority = Number(rest[1] ?? 0);
@@ -2627,7 +2663,7 @@ function fitHelp(board: string): string {
 		"      N>1 rejects review and planner mode. autocommit commits each ticket before closing it.",
 		"",
 		"  /fit new [status] [priority] <text>  Create a ticket with priority 00-99. Alias: add",
-		"      Bare /fit new opens the A2UI form when the host provides a panel.",
+		"      Bare /fit new opens the A2UI form when a panel transport is available.",
 		"",
 		"  /fit start [review] [nogrill] <text> Create, start, and hand off to the agent.",
 		"",
@@ -2912,7 +2948,7 @@ async function pickTicket(
 // A2UI board browser and ticket detail
 // ---------------------------------------------------------------------------
 
-const FIT_PANEL_TIMEOUT_MS = 15 * 60 * 1000;
+type FitPanelResult = "done" | "fallback";
 
 type FitPanelView =
 	| {
@@ -3213,22 +3249,22 @@ function notifyNewTicketResult(
 
 /**
  * Drive the A2UI new-ticket form until it is cancelled or a ticket is created.
- * This only runs when the host exposes `ui.panel`; bare `/fit new` keeps its
- * usage error everywhere else.
+ * This only runs when a panel transport is available; bare `/fit new` keeps its
+ * usage error everywhere else and falls back to it if the panel fails.
  */
 async function runNewTicketPanel(
 	ctx: ExtensionContext,
 	board: string,
 	initial: ReturnType<typeof initialNewTicketState> = initialNewTicketState(),
+	transport?: FitPanelTransport,
 ): Promise<NewTicketPanelResult> {
 	let state = initial;
 
 	for (;;) {
 		const { mode } = await readBoard(board);
 		const outcome = await requestA2uiAction(
-			ctx.ui,
+			transport,
 			buildNewTicketSurface({ board, mode, state }),
-			{ timeout: FIT_PANEL_TIMEOUT_MS },
 		);
 		if (outcome.kind === "cancelled") return { kind: "cancelled" };
 		if (outcome.kind === "unavailable") return { kind: "unavailable" };
@@ -3281,15 +3317,16 @@ async function runNewTicketPanel(
 
 /**
  * Drive the A2UI board browser until the panel is dismissed or an action hands
- * work to the agent. The existing notify/select path remains the fallback; this
- * only runs when the host exposes `ui.panel`.
+ * work to the agent. Return `fallback` when the panel is unavailable or fails so
+ * the caller can run its existing text path.
  */
 async function runFitPanel(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	board: string,
 	initial: FitPanelView,
-): Promise<void> {
+	transport: FitPanelTransport,
+): Promise<FitPanelResult> {
 	let view = initial;
 	const initialFilter = initial.kind === "board" ? initial.filter : undefined;
 
@@ -3303,7 +3340,7 @@ async function runFitPanel(
 				: all;
 			const listed = filtered.slice(0, 100);
 			const outcome = await requestA2uiAction(
-				ctx.ui,
+				transport,
 				buildBoardSurface({
 					board,
 					mode,
@@ -3319,16 +3356,15 @@ async function runFitPanel(
 					error: view.error,
 					notice: view.notice,
 				}),
-				{ timeout: FIT_PANEL_TIMEOUT_MS },
 			);
-			if (outcome.kind === "cancelled") return;
+			if (outcome.kind === "cancelled") return "done";
 			if (outcome.kind === "unavailable") {
 				ctx.ui.notify("This host no longer provides an A2UI panel.", "warning");
-				return;
+				return "fallback";
 			}
 			if (outcome.kind === "error") {
 				ctx.ui.notify(`The FIT board panel failed: ${outcome.error}`, "error");
-				return;
+				return "fallback";
 			}
 
 			if (outcome.action.name === BOARD_WORK_ACTION) {
@@ -3336,7 +3372,7 @@ async function runFitPanel(
 				const autocommit = boardAutocommit(outcome.action);
 				try {
 					await startSelectedWorkFromPanel(pi, ctx, board, selected, autocommit);
-					return;
+					return "done";
 				} catch (error) {
 					view = {
 						kind: "board",
@@ -3387,14 +3423,19 @@ async function runFitPanel(
 
 			const action = boardViewAction(outcome.action);
 			if (!action) continue;
-			if (action.name === "cancel") return;
+			if (action.name === "cancel") return "done";
 			if (action.name === "refresh") {
 				view = { kind: "board", filter };
 				continue;
 			}
 			if (action.name === "new") {
 				const previous = view;
-				const result = await runNewTicketPanel(ctx, board);
+				const result = await runNewTicketPanel(
+					ctx,
+					board,
+					initialNewTicketState(),
+					transport,
+				);
 				if (result.kind === "cancelled") {
 					view = previous;
 					continue;
@@ -3411,7 +3452,7 @@ async function runFitPanel(
 					continue;
 				}
 				notifyNewTicketResult(ctx, result);
-				return;
+				return "fallback";
 			}
 			if (action.name === "show" && action.id) {
 				view = { kind: "ticket", id: action.id };
@@ -3423,7 +3464,7 @@ async function runFitPanel(
 				} catch (error) {
 					notifyFitError(ctx, error);
 				}
-				return;
+				return "done";
 			}
 			if (action.name === "close" && action.id) {
 				try {
@@ -3448,29 +3489,29 @@ async function runFitPanel(
 		}
 
 		const outcome = await requestA2uiAction(
-			ctx.ui,
+			transport,
 			buildTicketSurface({ board, mode, ticket }),
-			{ timeout: FIT_PANEL_TIMEOUT_MS },
 		);
-		if (outcome.kind === "cancelled") return;
+		if (outcome.kind === "cancelled") return "done";
 		if (outcome.kind === "unavailable") {
 			ctx.ui.notify("This host no longer provides an A2UI panel.", "warning");
-			return;
+			return "fallback";
 		}
 		if (outcome.kind === "error") {
 			ctx.ui.notify(`The FIT ticket panel failed: ${outcome.error}`, "error");
-			return;
+			return "fallback";
 		}
 
 		const action = ticketViewAction(outcome.action);
 		if (!action) continue;
-		if (action.name === "cancel") return;
+		if (action.name === "cancel") return "done";
 		if (action.name === "refresh") continue;
 		if (action.name === "copy") {
 			const result = await runNewTicketPanel(
 				ctx,
 				board,
 				initialNewTicketStateFromTicket(ticket),
+				transport,
 			);
 			if (result.kind === "cancelled") {
 				view = { kind: "ticket", id: ticket.id };
@@ -3485,7 +3526,7 @@ async function runFitPanel(
 				continue;
 			}
 			notifyNewTicketResult(ctx, result);
-			return;
+			return "fallback";
 		}
 		if (action.name === "board") {
 			view = { kind: "board", filter: initialFilter };
@@ -3497,7 +3538,7 @@ async function runFitPanel(
 			} catch (error) {
 				notifyFitError(ctx, error);
 			}
-			return;
+			return "done";
 		}
 		if (action.name === "close") {
 			try {
