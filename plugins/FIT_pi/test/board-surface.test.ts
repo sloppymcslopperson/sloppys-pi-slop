@@ -6,6 +6,7 @@ import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 
 import type { BoardMode, Ticket, TicketSummary } from "../src/fit.ts";
 import {
+	BOARD_GRILL_ACTION,
 	BOARD_MOVE_ACTION,
 	BOARD_NEW_ACTION,
 	BOARD_WORK_ACTION,
@@ -192,6 +193,21 @@ describe("FIT board A2UI surfaces", () => {
 		assert.equal(workAction.event?.name, BOARD_WORK_ACTION);
 		assert.deepEqual(workAction.event?.context, {
 			autocommit: { "@path": "/autocommit" },
+			selected_0: { "@path": "/selected/0" },
+			selected_1: { "@path": "/selected/1" },
+		});
+
+		const grill = list.find((component) => component["id"] === "grill");
+		assert.equal(grill?.["component"], "Button");
+		assert.equal(
+			list.find((component) => component["id"] === "grill_label")?.["text"],
+			"Grill selected",
+		);
+		const grillAction = grill?.["action"] as {
+			event?: { name?: string; context?: Record<string, unknown> };
+		};
+		assert.equal(grillAction.event?.name, BOARD_GRILL_ACTION);
+		assert.deepEqual(grillAction.event?.context, {
 			selected_0: { "@path": "/selected/0" },
 			selected_1: { "@path": "/selected/1" },
 		});

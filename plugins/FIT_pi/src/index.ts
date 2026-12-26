@@ -60,6 +60,7 @@ import {
 	type FitPanelTransport,
 } from "./panel-transport.ts";
 import {
+	BOARD_GRILL_ACTION,
 	BOARD_MOVE_ACTION,
 	BOARD_NEW_ACTION,
 	BOARD_WORK_ACTION,
@@ -477,6 +478,32 @@ export function selectWorkQueue(
 	for (const status of statuses) {
 		for (const ticket of tickets) {
 			if (ticket.status === status) queue.push(ticket);
+			if (queue.length >= count) return queue;
+		}
+	}
+	return queue;
+}
+
+/**
+ * Select the next ungrilled tickets in the same status order as the work
+ * queue. Tickets already marked `grilled: true` are skipped.
+ */
+async function selectUngrilledQueue(
+	board: string,
+	tickets: TicketSummary[],
+	count: number,
+	includeBacklog = false,
+): Promise<Ticket[]> {
+	const statuses = includeBacklog
+		? ["in_progress", "open", "backlog"]
+		: ["in_progress", "open"];
+	const queue: Ticket[] = [];
+	for (const status of statuses) {
+		for (const summary of tickets) {
+			if (summary.status !== status) continue;
+			const ticket = await readTicket(board, summary.id);
+			if (grillingDone(ticket)) continue;
+			queue.push(ticket);
 			if (queue.length >= count) return queue;
 		}
 	}
@@ -1239,7 +1266,7 @@ export function buildGrillMessage(
 		"",
 		instruction,
 		"",
-		`Keep this ticket in in_progress while you grill; do not move or close it. ${TICKET_EDIT_GUARDRAIL}`,
+		`Keep this ticket in ${ticket.status} while you grill; do not move or close it. ${TICKET_EDIT_GUARDRAIL}`,
 	].join("\n");
 }
 
@@ -2644,39 +2671,40 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 					let promotedFrom: string | undefined;
 
 					if (flags.count !== undefined) {
-						let queue = selectWorkQueue(all, flags.count);
+						let queue = await selectUngrilledQueue(board, all, flags.count);
 						if (queue.length === 0) {
-							const backlog = all.filter((ticket) => ticket.status === "backlog");
+							const backlog = await selectUngrilledQueue(board, all, flags.count, true);
 							if (backlog.length > 0) {
 								if (!ctx.hasUI) {
 									ctx.ui.notify(
-										"No in_progress or open tickets. Filling the grill queue from backlog needs an interactive confirmation.",
+										"No ungrilled in_progress or open tickets. Filling the grill queue from backlog needs an interactive confirmation.",
 										"warning",
 									);
 									return;
 								}
 								const choice = await ctx.ui.select(
-									"No in_progress or open tickets. Fill the grill queue from backlog?",
+									"No ungrilled in_progress or open tickets. Fill the grill queue from backlog?",
 									["Fill from backlog", "Cancel"],
 								);
 								if (choice !== "Fill from backlog") return;
-								queue = selectWorkQueue(all, flags.count, true);
+								queue = backlog;
 							}
 						}
 						if (queue.length === 0) {
 							throw new FitError(
 								"NO_WORK",
-								"No in_progress, open, or confirmed backlog ticket to grill.",
+								"No ungrilled in_progress, open, or confirmed backlog ticket to grill.",
 								{ hint: "Create one with /fit new or /fit start." },
 							);
 						}
 
 						let promotedTo: string | undefined;
-						if (queue[0].status !== "in_progress") {
+						const hasInProgress = all.some((ticket) => ticket.status === "in_progress");
+						if (queue[0]!.status !== "in_progress" && !hasInProgress) {
 							const moved = await withFileMutationQueue(board, () =>
 								moveTicket({
 									board,
-									id: queue[0].id,
+									id: queue[0]!.id,
 									status: "in_progress",
 								}),
 							);
@@ -2685,8 +2713,8 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 						}
 
 						tickets = [];
-						for (const summary of queue) {
-							const id = summary.id === promotedFrom ? promotedTo! : summary.id;
+						for (const candidate of queue) {
+							const id = candidate.id === promotedFrom ? promotedTo! : candidate.id;
 							tickets.push(await readTicket(board, id));
 						}
 					} else if (content) {
@@ -2703,17 +2731,11 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 						promotedFrom = started.created.ticket.id;
 						tickets = [await readTicket(board, started.moved.toId)];
 					} else {
-						const inProgress = inProgressTickets(all);
-						if (inProgress.length === 0) {
-							const selected = nextTicketToPromote(all);
-							if (!selected) {
-								throw new FitError(
-									"NO_WORK",
-									"No in_progress ticket and no open or backlog ticket to grill.",
-									{ hint: "Create one with /fit new or /fit start." },
-								);
-							}
-							if (selected.status === "backlog") {
+						let queue = await selectUngrilledQueue(board, all, 1);
+						if (queue.length === 0) {
+							const backlog = await selectUngrilledQueue(board, all, 1, true);
+							const selected = backlog[0];
+							if (selected) {
 								if (!ctx.hasUI) {
 									ctx.ui.notify(
 										`Pulling ${selected.id} from backlog needs an interactive confirmation.`,
@@ -2722,11 +2744,23 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 									return;
 								}
 								const choice = await ctx.ui.select(
-									`No ticket is in progress. Pull ${selected.id} from backlog into in_progress?`,
+									`No ungrilled ticket is in progress or open. Pull ${selected.id} from backlog?`,
 									["Pull and grill", "Cancel"],
 								);
 								if (choice !== "Pull and grill") return;
+								queue = [selected];
 							}
+						}
+						const selected = queue[0];
+						if (!selected) {
+							throw new FitError(
+								"NO_WORK",
+								"No ungrilled ticket to grill.",
+								{ hint: "Create one with /fit new or /fit start." },
+							);
+						}
+						const hasInProgress = all.some((ticket) => ticket.status === "in_progress");
+						if (selected.status !== "in_progress" && !hasInProgress) {
 							const moved = await withFileMutationQueue(board, () =>
 								moveTicket({
 									board,
@@ -2737,14 +2771,7 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 							promotedFrom = moved.fromId;
 							tickets = [await readTicket(board, moved.toId)];
 						} else {
-							const selected = await selectTicket(
-								ctx,
-								inProgress,
-								"Multiple in_progress tickets. Pick one:",
-								"Multiple in_progress tickets",
-							);
-							if (!selected) return;
-							tickets = [await readTicket(board, selected.id)];
+							tickets = [selected];
 						}
 					}
 
@@ -2923,7 +2950,7 @@ function fitHelp(board: string): string {
 		"  /fit start [review] [nogrill] <text> Create, start, and hand off to the agent. Alias: do",
 		"",
 		"  /fit grill [N] [text]              Turn on planner mode, grill only (record answers), then stop.",
-		"      No text uses the current in_progress ticket or promotes the next open ticket, like work.",
+		"      No text or N picks the next ungrilled tickets in the queue, skipping grilled: true.",
 		"      Text creates a new ticket and starts it, like start; N grills a fixed queue, like work N.",
 		"      Rejects nogrill, review, and autocommit; frontier-model grilling leaves cheaper implementation later.",
 		"",
@@ -3453,6 +3480,63 @@ async function startSelectedWorkFromPanel(
 	pi.sendUserMessage(withDeferredTicketPlannerReminder(pi, message));
 }
 
+async function startSelectedGrillFromPanel(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	board: string,
+	selectedIds: string[],
+): Promise<void> {
+	const all = await listTickets(board);
+	const queue = selectSelectedWorkQueue(all, selectedIds);
+	const ungrilled: Ticket[] = [];
+	for (const summary of queue) {
+		const ticket = await readTicket(board, summary.id);
+		if (!grillingDone(ticket)) ungrilled.push(ticket);
+	}
+	if (ungrilled.length === 0) {
+		throw new FitError(
+			"NO_WORK",
+			"No ungrilled selected ticket to grill.",
+			{
+				hint: "Check an ungrilled open or backlog ticket, or have an ungrilled ticket in in_progress.",
+			},
+		);
+	}
+
+	let promotedFrom: string | undefined;
+	let promotedTo: string | undefined;
+	const hasInProgress = all.some((ticket) => ticket.status === "in_progress");
+	if (ungrilled[0]!.status !== "in_progress" && !hasInProgress) {
+		const moved = await withFileMutationQueue(board, () =>
+			moveTicket({ board, id: ungrilled[0]!.id, status: "in_progress" }),
+		);
+		promotedFrom = moved.fromId;
+		promotedTo = moved.toId;
+	}
+
+	const tickets: Ticket[] = [];
+	for (const candidate of ungrilled) {
+		const id = candidate.id === promotedFrom ? promotedTo! : candidate.id;
+		tickets.push(await readTicket(board, id));
+	}
+
+	// Grill-only owns its prompt contract; turn planner mode on like the CLI.
+	setAgentMode(true);
+	applyAgentModeUi(pi, ctx);
+	plannerReminderPending = false;
+	const message =
+		tickets.length === 1
+			? buildGrillMessage(tickets[0]!, promotedFrom, "The /fit board")
+			: buildGrillRunMessage(tickets, tickets.length, board);
+	const target =
+		tickets.length === 1 ? tickets[0]!.id : `${tickets.length} ticket(s)`;
+	ctx.ui.notify(
+		`${promotedFrom ? `Promoted ${promotedFrom} -> ${tickets[0]!.id}; ` : ""}Planner mode is on; telling the agent to grill ${target} only.`,
+		"warning",
+	);
+	pi.sendUserMessage(message);
+}
+
 function boardViewAction(
 	action: A2uiPanelAction,
 ): {
@@ -3639,6 +3723,22 @@ async function runFitPanel(
 						filter,
 						selected,
 						autocommit,
+						error: fitErrorText(error),
+					};
+					continue;
+				}
+			}
+
+			if (outcome.action.name === BOARD_GRILL_ACTION) {
+				const selected = boardSelectedTicketIds(outcome.action, listed);
+				try {
+					await startSelectedGrillFromPanel(pi, ctx, board, selected);
+					return "done";
+				} catch (error) {
+					view = {
+						kind: "board",
+						filter,
+						selected,
 						error: fitErrorText(error),
 					};
 					continue;

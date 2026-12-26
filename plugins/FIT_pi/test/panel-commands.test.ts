@@ -9,6 +9,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import extension, { type FitExtensionOptions } from "../src/index.ts";
 import type { A2uiPanelPayload } from "../src/a2ui.ts";
 import { createTicket, initBoard, listTickets, readTicket } from "../src/fit.ts";
+import { BOARD_GRILL_ACTION } from "../src/board-surface.ts";
 import { NEW_TICKET_SUBMIT } from "../src/new-ticket-surface.ts";
 import { PanelUnavailableError } from "../src/vendor/pixip-panel.ts";
 
@@ -47,6 +48,7 @@ async function makeBoard(): Promise<BoardFixture> {
 
 interface Harness {
 	notices: Array<{ message: string; level?: string }>;
+	sent: string[];
 	command(args: string): Promise<void>;
 }
 
@@ -57,6 +59,7 @@ function makeHarness(root: string, options: FitExtensionOptions): Harness {
 	>();
 	const flags = new Map<string, unknown>();
 	const notices: Array<{ message: string; level?: string }> = [];
+	const sent: string[] = [];
 	const pi = {
 		registerFlag(name: string, definition: { default?: unknown }) {
 			flags.set(name, definition.default);
@@ -73,7 +76,9 @@ function makeHarness(root: string, options: FitExtensionOptions): Harness {
 		getFlag(name: string) {
 			return flags.get(name);
 		},
-		sendUserMessage() {},
+		sendUserMessage(text: string) {
+			sent.push(text);
+		},
 	} as unknown as ExtensionAPI;
 	const ctx = {
 		cwd: root,
@@ -93,6 +98,7 @@ function makeHarness(root: string, options: FitExtensionOptions): Harness {
 
 	return {
 		notices,
+		sent,
 		async command(args: string) {
 			const command = commands.get("fit");
 			assert.ok(command, "fit command was registered");
@@ -205,6 +211,29 @@ describe("FIT A2UI command panel transport", () => {
 		const newTicket = created.find((ticket) => ticket.shortName === "created-from-panel");
 		assert.ok(newTicket);
 		assert.match((await readTicket(board, newTicket.id)).body, /Created from panel\./);
+	});
+
+	it("starts a grill-only handoff from the board Grill selected action", async () => {
+		const { root, board, ticketId } = await makeBoard();
+		const { channel, calls } = fakeChannel((_payload, index) =>
+			index === 1
+				? {
+						name: BOARD_GRILL_ACTION,
+						context: { selected_0: true },
+					}
+				: { name: "cancel" },
+		);
+		const harness = makeHarness(root, { panel: { channel } });
+
+		await harness.command("list");
+
+		assert.equal(calls.length, 1);
+		assert.equal(harness.sent.length, 1);
+		assert.match(harness.sent[0]!, /Grill only on FIT ticket/);
+		assert.match(harness.sent[0]!, /frontier model/);
+		assert.ok(!harness.sent[0]!.includes("Present the plan in your reply"));
+		const saved = await readTicket(board, ticketId.replace("open/", "in_progress/"));
+		assert.equal(saved.status, "in_progress");
 	});
 
 	it("drives board, detail, and new-ticket through pixip env with fake fetch", async () => {

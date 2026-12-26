@@ -19,6 +19,7 @@ import {
 } from "./fit.ts";
 
 export const BOARD_WORK_ACTION = "work-selected";
+export const BOARD_GRILL_ACTION = "grill-selected";
 export const BOARD_MOVE_ACTION = "move-selected";
 export const BOARD_NEW_ACTION = "new-ticket";
 export const TICKET_COPY_ACTION = "copy-ticket";
@@ -293,7 +294,18 @@ export function buildBoardSurface(input: BoardSurfaceInput): A2uiPanelPayload {
 		},
 		{ variant: "primary" },
 	);
-	surface.row("work_bar", ["autocommit", "work"], { justify: "end" });
+	surface.button(
+		"grill",
+		"Grill selected",
+		{
+			event: {
+				name: BOARD_GRILL_ACTION,
+				context: selectedContext,
+			},
+		},
+		{ variant: "default" },
+	);
+	surface.row("work_bar", ["autocommit", "work", "grill"], { justify: "end" });
 
 	if (selectable.length > 0) {
 		surface.choicePicker("destination", {

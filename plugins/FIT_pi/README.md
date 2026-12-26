@@ -449,9 +449,12 @@ works with stock Pi under pixip and alternate RPC hosts without requiring a
 custom host panel method. Tickets are grouped into per-status tabs, and each
 card can inspect, start, or close a ticket. The board header has a New ticket
 button, even on an empty board. Open and backlog cards also have a checkbox; the
-board footer has an Autocommit checkbox and a Work action. Work runs exactly the
-checked queue in status order (`in_progress`, then checked `open`, then checked
-`backlog`), and always includes every in-progress ticket first. `/fit show` opens
+board footer has an Autocommit checkbox, a Work action, and a Grill selected
+action. Work runs exactly the checked queue in status order (`in_progress`, then
+checked `open`, then checked `backlog`), and always includes every in-progress
+ticket first. Grill selected turns on planner mode and does the grill-only
+handoff for the checked ungrilled tickets, skipping any already marked
+`grilled: true`. `/fit show` opens
 a ticket detail surface with its metadata, frontmatter, body, and the same
 actions, plus New from copy. The panel is a presentation layer: the same
 deterministic board operations still do the writes. Hosts without a panel keep
@@ -470,7 +473,7 @@ the existing notification and picker behavior.
 | `/fit work [N] [review] [nogrill] [autocommit]` | Ask the agent to work on the current ticket, or run a fixed queue of N tickets autonomously; asks before filling an empty queue from `backlog` |
 | `/fit new\|add [status] [priority] <text>` | Create a ticket; omitted status/priority default to `open` and `00` (so `/fit new <text>` works); bare `/fit new` opens the A2UI form when available |
 | `/fit start [review] [nogrill] <text>` | Create a priority-0 ticket, start it, and prompt the agent; alias `/fit do`; plan-first in planner mode |
-| `/fit grill [N] [text]` | Turn on planner mode and do only the grilling step: record answers and `grilled: true`, no plan or implementation; no text works the current/promoted ticket, text creates and starts one, `N` grills a fixed queue |
+| `/fit grill [N] [text]` | Turn on planner mode and do only the grilling step: record answers and `grilled: true`, no plan or implementation; no text picks the next ungrilled ticket, text creates and starts one, `N` grills the next N ungrilled queue tickets |
 | `/fit planner leg [nogrill] [query\|text]` | Turn on planner mode and split a ticket into 2-7 open implementation tickets plus a final architecture review ticket; stops without implementing |
 | `/fit init [strict] [refresh] [git]` | Create the board, specs, and `AGENTS.md` section; `git` uses a `fit` branch worktree, plain init is inline |
 | `/fit check [cleanup [max] [dry-run]] [migrate] [normalize [dry-run]]` | Validate the board; cleanup long names, report migrations, or normalize bodies |
@@ -703,10 +706,15 @@ wins.
 step while cheaper models do the implementation later:
 
 - With text, it creates a priority-0 ticket and moves it to `in_progress`, like
-  `/fit start`. With no text, it uses the current `in_progress` ticket or
-  promotes the next open ticket, like `/fit work`. A numeric `N` without text
-  grills a fixed queue of N tickets, like `/fit work N`; a count combined with
-  text is rejected.
+  `/fit start`. With no text, it picks the next ungrilled ticket in queue order
+  (`in_progress`, then `open`, then `backlog` only when confirmed), skipping
+  tickets already marked `grilled: true`. A numeric `N` without text grills the
+  next N ungrilled tickets in that queue; a count combined with text is
+  rejected. If every queued ticket is already grilled, it reports that there is
+  nothing to grill.
+- When it selects an ungrilled open ticket while another ticket is already in
+  `in_progress`, it grills the selected ticket in place instead of violating the
+  one-in-progress rule.
 - It turns planner mode on and leaves it on until you turn it off. The prompt
   asks the agent to grill the user about unclear details, record the answers
   with `fit_ticket update`, set `grilled: true`, and stop. It does not present a

@@ -267,22 +267,69 @@ describe("/fit grill command", () => {
 		assert.match(harness.sent[0], /Grill only for 2 FIT tickets/);
 	});
 
-	it("uses the already-grilled prompt when grilled is true", async () => {
+	it("skips already-grilled tickets and picks the next ungrilled ticket in the queue", async () => {
 		const harness = await makeHarness();
-		const created = await createTicket({ board: harness.board, content: "Done grilling", slug: "done-grilling" });
-		const moved = await moveTicket({ board: harness.board, id: created.ticket.id, status: "in_progress" });
+		const done = await createTicket({ board: harness.board, content: "Done grilling", slug: "done-grilling" });
+		const moved = await moveTicket({ board: harness.board, id: done.ticket.id, status: "in_progress" });
 		await updateTicket({
 			board: harness.board,
 			id: moved.toId,
 			set: { grilled: true },
 			expectedRevision: moved.ticket.revision,
 		});
+		const next = await createTicket({ board: harness.board, content: "Next to grill", slug: "next-to-grill" });
 
 		await harness.command("grill");
 
 		assert.equal(harness.sent.length, 1);
-		assert.match(harness.sent[0], /already marked `grilled: true`/);
-		assert.match(harness.sent[0], /ask whether to stop or grill only genuine gaps/);
+		assert.match(harness.sent[0], new RegExp(`Grill only on FIT ticket open/\\d{2}-next-to-grill\\.md`));
+		assert.match(harness.sent[0], /Keep this ticket in open while you grill/);
+		assert.ok(!harness.sent[0].includes(done.ticket.filename));
+		const saved = await readTicket(harness.board, next.ticket.id);
+		assert.equal(saved.status, "open");
+	});
+
+	it("selects the next ungrilled tickets for a numeric count", async () => {
+		const harness = await makeHarness();
+		const done = await createTicket({ board: harness.board, content: "Done grilling", slug: "done-grilling" });
+		await updateTicket({
+			board: harness.board,
+			id: done.ticket.id,
+			set: { grilled: true },
+			expectedRevision: done.ticket.revision,
+		});
+		const second = await createTicket({ board: harness.board, content: "Second item", slug: "second-item" });
+		const third = await createTicket({ board: harness.board, content: "Third item", slug: "third-item" });
+
+		await harness.command("grill 2");
+
+		assert.equal(harness.sent.length, 1);
+		assert.match(harness.sent[0], /fixed queue of 2/);
+		assert.ok(harness.sent[0].includes(second.ticket.filename));
+		assert.ok(harness.sent[0].includes(third.ticket.filename));
+		assert.ok(!harness.sent[0].includes(done.ticket.filename));
+	});
+
+	it("reports when every queued ticket is already grilled", async () => {
+		const harness = await makeHarness();
+		const done = await createTicket({ board: harness.board, content: "Done grilling", slug: "done-grilling" });
+		await updateTicket({
+			board: harness.board,
+			id: done.ticket.id,
+			set: { grilled: true },
+			expectedRevision: done.ticket.revision,
+		});
+
+		await harness.command("grill");
+		let last = harness.notices[harness.notices.length - 1]!;
+		assert.equal(last.level, "error");
+		assert.match(last.message, /No ungrilled ticket to grill/);
+
+		await harness.command("grill 2");
+		last = harness.notices[harness.notices.length - 1]!;
+		assert.equal(last.level, "error");
+		assert.match(last.message, /No ungrilled in_progress, open, or confirmed backlog ticket to grill/);
+		assert.equal(harness.sent.length, 0);
 	});
 
 	it("rejects nogrill, review, autocommit, and count with text", async () => {
