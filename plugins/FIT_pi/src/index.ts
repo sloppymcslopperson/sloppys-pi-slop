@@ -80,10 +80,14 @@ import {
 	prepareNewTicket,
 } from "./new-ticket-surface.ts";
 import { fuzzyFind } from "./human.ts";
+import { parseNewPositionals } from "./cli-args.ts";
 import { formatInProgressStatus } from "./status.ts";
 import {
 	AGENT_MODE_PLAN_INSTRUCTION,
 	DEFERRED_TICKET_PLANNER_REMINDER,
+	GRILL_ONLY_ALREADY_GRILLED_INSTRUCTION,
+	GRILL_ONLY_BATCH_INSTRUCTION,
+	GRILL_ONLY_INSTRUCTION,
 	LATE_AGENT_MODE_REMINDER,
 	PLAN_A_LEG_GRILL_INSTRUCTION,
 	PLAN_A_LEG_INSTRUCTION,
@@ -210,6 +214,11 @@ interface WorkFlags {
 interface WorkRunFlags extends WorkFlags {
 	count: number | undefined;
 	autocommit: boolean;
+}
+
+interface GrillFlags {
+	count: number | undefined;
+	rest: string[];
 }
 
 function duplicateFlag(command: string, flag: string, usage: string): FitError {
@@ -398,6 +407,56 @@ export function parseWorkRunFlags(args: string[]): WorkRunFlags {
 			continue;
 		}
 		parsed.rest.push(arg);
+	}
+	return parsed;
+}
+
+/**
+ * Parse `/fit grill` options. A numeric count is only valid without ticket
+ * text; grill-only rejects nogrill, review, and autocommit because it never
+ * skips questions and never implements or commits work.
+ */
+export function parseGrillFlags(args: string[]): GrillFlags {
+	const parsed: GrillFlags = { count: undefined, rest: [] };
+	let parsingFlags = true;
+	for (const arg of args) {
+		if (parsingFlags) {
+			if (/^-?\d+$/.test(arg)) {
+				if (parsed.count !== undefined) {
+					throw duplicateFlag("grill", arg, "/fit grill [N] [text]");
+				}
+				const count = Number(arg);
+				if (!Number.isSafeInteger(count) || count < 1) {
+					throw new FitError(
+						"INVALID_ARGUMENTS",
+						`Ticket count must be a positive integer, got: ${arg}`,
+						{ hint: "Usage: /fit grill [N] [text]" },
+					);
+				}
+				parsed.count = count;
+				continue;
+			}
+			if (
+				parseNogrillToken(arg) !== undefined ||
+				parseReviewToken(arg) !== undefined ||
+				parseAutocommitToken(arg) !== undefined
+			) {
+				throw new FitError(
+					"INVALID_ARGUMENTS",
+					`Grill-only does not accept the ${arg} flag.`,
+					{ hint: "Usage: /fit grill [N] [text]" },
+				);
+			}
+			parsingFlags = false;
+		}
+		parsed.rest.push(arg);
+	}
+	if (parsed.count !== undefined && parsed.rest.length > 0) {
+		throw new FitError(
+			"INVALID_ARGUMENTS",
+			"A ticket count cannot be combined with ticket text.",
+			{ hint: "Usage: /fit grill [N] [text]" },
+		);
 	}
 	return parsed;
 }
@@ -977,7 +1036,7 @@ const GRILLED_INSTRUCTION =
 	"This ticket is already marked `grilled: true`. Review its recorded answers; start if clear, or grill only genuine gaps and leave `grilled: true`. Do not re-ask answered questions. Split scope growth with `fit_ticket new_batch`.";
 
 const SCOPE_CHECK_INSTRUCTION =
-	"Before starting, grill the user like the 'grill me' skill: list unclear details (goal, scope, acceptance criteria, files, expected behavior, edge cases, tests, constraints) and ask focused questions in rounds until resolved. State assumptions and get confirmation if needed. Record answers and set `grilled: true` with `fit_ticket update`; split scope growth with `fit_ticket new_batch`.";
+	"Before starting, grill the user to resolve every unclear detail: list unclear details (goal, scope, acceptance criteria, files, expected behavior, edge cases, tests, constraints) and ask focused questions in rounds until resolved. State assumptions and get confirmation if needed. Record answers and set `grilled: true` with `fit_ticket update`; split scope growth with `fit_ticket new_batch`.";
 
 function grillingDone(ticket: Ticket): boolean {
 	const value = ticket.frontmatter.grilled;
@@ -1155,6 +1214,69 @@ export function buildRunMessage(
 	if (grill) lines.push("", BATCH_GRILL_INSTRUCTION);
 	if (autocommit) lines.push("", AUTOCOMMIT_INSTRUCTION);
 	lines.push("", batchFinishInstruction(review, autocommit), TICKET_EDIT_GUARDRAIL);
+	return lines.join("\n");
+}
+
+/** Build the prompt for a single-ticket `/fit grill` run. */
+export function buildGrillMessage(
+	ticket: Ticket,
+	promotedFrom: string | undefined,
+	promotedBy = "The /fit grill command",
+): string {
+	const heading = [
+		`Grill only on FIT ticket ${ticket.id} (revision ${ticket.revision}).`,
+	];
+	if (promotedFrom) {
+		heading.push(`${promotedBy} promoted ${promotedFrom} -> ${ticket.id}.`);
+	}
+	const instruction = grillingDone(ticket)
+		? GRILL_ONLY_ALREADY_GRILLED_INSTRUCTION
+		: GRILL_ONLY_INSTRUCTION;
+	return [
+		...heading,
+		"",
+		formatShow(ticket),
+		"",
+		instruction,
+		"",
+		`Keep this ticket in in_progress while you grill; do not move or close it. ${TICKET_EDIT_GUARDRAIL}`,
+	].join("\n");
+}
+
+/** Build the prompt for a fixed-queue `/fit grill N` run. */
+export function buildGrillRunMessage(
+	tickets: Ticket[],
+	requestedCount: number,
+	board: string,
+): string {
+	const label = tickets.length === 1 ? "ticket" : "tickets";
+	const lines = [
+		`Grill only for ${tickets.length} FIT ${label} from a fixed queue of ${requestedCount}.`,
+		`Board: ${board}`,
+		"",
+		"Queue (in order):",
+	];
+	for (const [index, ticket] of tickets.entries()) {
+		lines.push(
+			`${index + 1}. ${ticket.id} (revision ${ticket.revision}) - ${ticket.title || ticket.displayName}`,
+		);
+	}
+	lines.push(
+		"",
+		"These revisions are a snapshot from before grilling. Re-read each ticket with `fit_ticket show` before updating it.",
+	);
+	if (tickets.length < requestedCount) {
+		lines.push(
+			"",
+			`Only ${tickets.length} of ${requestedCount} requested tickets could be queued. Grill the available queue and report the shortfall.`,
+		);
+	}
+	lines.push(
+		"",
+		GRILL_ONLY_BATCH_INSTRUCTION,
+		"",
+		`Keep tickets in their current status while you grill; do not move or close any ticket. ${TICKET_EDIT_GUARDRAIL}`,
+	);
 	return lines.join("\n");
 }
 
@@ -1804,7 +1926,7 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 
 	pi.registerCommand("fit", {
 		description:
-			"Browse/edit a FIT board. Run /fit help for sub-commands and arguments. Run /fit check for a literal fit check. Human-only fuzzy lookup: /fit planner [on|off|status], /fit planner leg [nogrill] [query|text] (alias plan), /fit init, /fit show [text], /fit edit [local] [query], /fit archive [text], /fit close [text], /fit move <text> <status>, /fit priority <text> <0-99>, /fit work [N] [review] [nogrill] [autocommit], /fit new|add <status> <priority> <text>, /fit start [review] [nogrill] <text>, /fit check, /fit check cleanup [max] [dry-run], /fit git, /fit list [status]",
+			"Browse/edit a FIT board. Run /fit help for sub-commands and arguments. Run /fit check for a literal fit check. Human-only fuzzy lookup: /fit planner [on|off|status], /fit planner leg [nogrill] [query|text] (alias plan), /fit init, /fit show [text], /fit edit [local] [query], /fit archive [text], /fit close [text], /fit move <text> <status>, /fit priority <text> <0-99>, /fit work [N] [review] [nogrill] [autocommit], /fit new|add <status> <priority> <text>, /fit start [review] [nogrill] <text> (alias do), /fit grill [N] [text], /fit check, /fit check cleanup [max] [dry-run], /fit git, /fit list [status]",
 		handler: (fitCommandHandler = async (args, ctx) => {
 			const board = resolveBoard(configuredBoard(pi), ctx.cwd);
 			const input = args.trim();
@@ -2514,11 +2636,144 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 					return;
 				}
 
-				if (command === "start") {
+				if (command === "grill") {
+					const flags = parseGrillFlags(rest);
+					const content = flags.rest.join(" ");
+					const all = await listTickets(board);
+					let tickets: Ticket[];
+					let promotedFrom: string | undefined;
+
+					if (flags.count !== undefined) {
+						let queue = selectWorkQueue(all, flags.count);
+						if (queue.length === 0) {
+							const backlog = all.filter((ticket) => ticket.status === "backlog");
+							if (backlog.length > 0) {
+								if (!ctx.hasUI) {
+									ctx.ui.notify(
+										"No in_progress or open tickets. Filling the grill queue from backlog needs an interactive confirmation.",
+										"warning",
+									);
+									return;
+								}
+								const choice = await ctx.ui.select(
+									"No in_progress or open tickets. Fill the grill queue from backlog?",
+									["Fill from backlog", "Cancel"],
+								);
+								if (choice !== "Fill from backlog") return;
+								queue = selectWorkQueue(all, flags.count, true);
+							}
+						}
+						if (queue.length === 0) {
+							throw new FitError(
+								"NO_WORK",
+								"No in_progress, open, or confirmed backlog ticket to grill.",
+								{ hint: "Create one with /fit new or /fit start." },
+							);
+						}
+
+						let promotedTo: string | undefined;
+						if (queue[0].status !== "in_progress") {
+							const moved = await withFileMutationQueue(board, () =>
+								moveTicket({
+									board,
+									id: queue[0].id,
+									status: "in_progress",
+								}),
+							);
+							promotedFrom = moved.fromId;
+							promotedTo = moved.toId;
+						}
+
+						tickets = [];
+						for (const summary of queue) {
+							const id = summary.id === promotedFrom ? promotedTo! : summary.id;
+							tickets.push(await readTicket(board, id));
+						}
+					} else if (content) {
+						const started = await withFileMutationQueue(board, async () => {
+							const created = await createTicket({ board, content });
+							const moved = await moveTicket({
+								board,
+								id: created.ticket.id,
+								status: "in_progress",
+								expectedRevision: created.ticket.revision,
+							});
+							return { created, moved };
+						});
+						promotedFrom = started.created.ticket.id;
+						tickets = [await readTicket(board, started.moved.toId)];
+					} else {
+						const inProgress = inProgressTickets(all);
+						if (inProgress.length === 0) {
+							const selected = nextTicketToPromote(all);
+							if (!selected) {
+								throw new FitError(
+									"NO_WORK",
+									"No in_progress ticket and no open or backlog ticket to grill.",
+									{ hint: "Create one with /fit new or /fit start." },
+								);
+							}
+							if (selected.status === "backlog") {
+								if (!ctx.hasUI) {
+									ctx.ui.notify(
+										`Pulling ${selected.id} from backlog needs an interactive confirmation.`,
+										"warning",
+									);
+									return;
+								}
+								const choice = await ctx.ui.select(
+									`No ticket is in progress. Pull ${selected.id} from backlog into in_progress?`,
+									["Pull and grill", "Cancel"],
+								);
+								if (choice !== "Pull and grill") return;
+							}
+							const moved = await withFileMutationQueue(board, () =>
+								moveTicket({
+									board,
+									id: selected.id,
+									status: "in_progress",
+								}),
+							);
+							promotedFrom = moved.fromId;
+							tickets = [await readTicket(board, moved.toId)];
+						} else {
+							const selected = await selectTicket(
+								ctx,
+								inProgress,
+								"Multiple in_progress tickets. Pick one:",
+								"Multiple in_progress tickets",
+							);
+							if (!selected) return;
+							tickets = [await readTicket(board, selected.id)];
+						}
+					}
+
+					// Grill-only owns its prompt contract; turn planner mode on like
+					// planner leg so the agent stays read-only outside the board.
+					setAgentMode(true);
+					applyAgentModeUi(pi, ctx);
+					plannerReminderPending = false;
+					const message =
+						flags.count !== undefined
+							? buildGrillRunMessage(tickets, flags.count, board)
+							: buildGrillMessage(tickets[0]!, promotedFrom);
+					const target =
+						flags.count !== undefined
+							? `${tickets.length} ticket(s)`
+							: tickets[0]!.id;
+					ctx.ui.notify(
+						`${promotedFrom ? `Promoted ${promotedFrom} -> ${tickets[0]!.id}; ` : ""}Planner mode is on; telling the agent to grill ${target} only.`,
+						"warning",
+					);
+					pi.sendUserMessage(message);
+					return;
+				}
+
+				if (command === "start" || command === "do") {
 					const flags = parseWorkFlags(
 						rest,
-						"start",
-						"/fit start [review] [nogrill] <text>",
+						command,
+						`/fit ${command} [review] [nogrill] <text>`,
 					);
 					const content = flags.rest.join(" ");
 					const review = flags.review ?? configuredReview(pi);
@@ -2526,7 +2781,7 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 					if (!content) {
 						throw new FitError(
 							"MISSING_CONTENT",
-							"Usage: /fit start [review] [nogrill] <text>",
+							`Usage: /fit ${command} [review] [nogrill] <text>`,
 						);
 					}
 					const started = await withFileMutationQueue(board, async () => {
@@ -2554,7 +2809,7 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 								review,
 								grill,
 								planOnly,
-								"The /fit start command",
+								`The /fit ${command} command`,
 							),
 						),
 					);
@@ -2575,9 +2830,8 @@ export default function (pi: ExtensionAPI, extensionOptions: FitExtensionOptions
 							if (result.kind !== "unavailable" && result.kind !== "error") return;
 						}
 					}
-					const status = rest[0] ?? "open";
-					const priority = Number(rest[1] ?? 0);
-					const content = rest.slice(2).join(" ");
+					const parsed = parseNewPositionals(rest);
+					const { status, priority, text: content } = parsed;
 					if (!content) {
 						throw new FitError(
 							"MISSING_CONTENT",
@@ -2663,9 +2917,15 @@ function fitHelp(board: string): string {
 		"      N>1 rejects review and planner mode. autocommit commits each ticket before closing it.",
 		"",
 		"  /fit new [status] [priority] <text>  Create a ticket with priority 00-99. Alias: add",
+		"      Omitted status/priority default to open and 00; /fit new <text> works.",
 		"      Bare /fit new opens the A2UI form when a panel transport is available.",
 		"",
-		"  /fit start [review] [nogrill] <text> Create, start, and hand off to the agent.",
+		"  /fit start [review] [nogrill] <text> Create, start, and hand off to the agent. Alias: do",
+		"",
+		"  /fit grill [N] [text]              Turn on planner mode, grill only (record answers), then stop.",
+		"      No text uses the current in_progress ticket or promotes the next open ticket, like work.",
+		"      Text creates a new ticket and starts it, like start; N grills a fixed queue, like work N.",
+		"      Rejects nogrill, review, and autocommit; frontier-model grilling leaves cheaper implementation later.",
 		"",
 		"  /fit planner leg [nogrill] [query|text]  Turn on planner mode; split a ticket into 2-7 open tickets plus a final review ticket, then stop.",
 		"      No text uses the current ticket. Text matches an existing ticket, or creates a new umbrella when none matches.",

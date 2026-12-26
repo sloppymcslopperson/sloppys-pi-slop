@@ -275,7 +275,7 @@ describe("planner leg flags and prompt", () => {
 			"open/00-new-leg.md",
 		);
 		assert.match(plain, /created open\/00-new-leg\.md as the umbrella/);
-		assert.doesNotMatch(plain, /grill me/);
+		assert.doesNotMatch(plain, /grill the user/);
 
 		const grilled = buildPlanLegMessage(
 			ticket("open/00-new-leg.md", "New leg"),
@@ -284,7 +284,7 @@ describe("planner leg flags and prompt", () => {
 			true,
 			false,
 		);
-		assert.match(grilled, /grill me/);
+		assert.match(grilled, /grill the user/);
 		assert.match(grilled, /ask how many implementation tickets/);
 	});
 });

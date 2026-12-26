@@ -38,6 +38,45 @@ export const PLAN_A_LEG_INSTRUCTION = [
 	"Present the ordered leg in your reply and stop. Do not move any leg ticket to in_progress, and do not start implementing until the user turns planner mode off and explicitly confirms.",
 ].join(" ");
 
+/** The cost/role framing shared by `/fit grill` prompts. */
+export const GRILL_ONLY_MODEL_NOTE =
+	"This grilling is being run with a more expensive frontier model, while implementation will be handled later by cheaper models, so make the ticket self-contained enough to implement without re-grilling.";
+
+/** Added to `/fit grill` for a ticket that has not been grilled yet. */
+export const GRILL_ONLY_INSTRUCTION = [
+	"Only do the grilling part for this ticket: list unclear details (goal, scope, acceptance criteria, files, expected behavior, edge cases, tests, constraints) and ask focused questions in rounds until everything is resolved.",
+	"State assumptions and get confirmation if needed.",
+	"Record the answers and assumptions in the ticket with `fit_ticket update`, then set `grilled: true` in frontmatter with `fit_ticket update`; split scope growth with `fit_ticket new_batch`.",
+	GRILL_ONLY_MODEL_NOTE,
+	"Do not present an implementation plan, do not start implementing, and do not move or close the ticket.",
+	"Stop after recording the answers and setting `grilled: true`.",
+].join(" ");
+
+/** Added to `/fit grill` for a ticket already marked `grilled: true`. */
+export const GRILL_ONLY_ALREADY_GRILLED_INSTRUCTION = [
+	"This ticket is already marked `grilled: true`.",
+	"First tell the user it is already grilled and ask whether to stop or grill only genuine gaps; wait for their answer before asking any questions.",
+	"If they choose gaps, review the recorded answers, ask only about genuine new gaps, record any updates with `fit_ticket update`, and leave `grilled: true`. Do not re-ask answered questions.",
+	"Split scope growth with `fit_ticket new_batch`.",
+	GRILL_ONLY_MODEL_NOTE,
+	"Do not present an implementation plan, do not start implementing, and do not move or close the ticket.",
+	"Stop after the grilling.",
+].join(" ");
+
+/** Added to `/fit grill N` to grill a fixed queue without implementing. */
+export const GRILL_ONLY_BATCH_INSTRUCTION = [
+	"Only do the grilling part for this fixed queue.",
+	"Before any implementation, collect every ticket with `fit_ticket show` and grill the user about every ticket that is not already marked `grilled: true`.",
+	"List every unclear detail - goal, scope, acceptance criteria, files, expected behavior, edge cases, tests, and constraints - and ask focused questions in rounds until nothing is unresolved.",
+	"Record answers and assumptions in each affected ticket with `fit_ticket update` and set `grilled: true` on every ticket you grill.",
+	"For every ticket already marked `grilled: true`, first tell the user it is already grilled and ask whether to stop or grill only genuine gaps; wait for that answer before asking questions about that ticket.",
+	"Do not re-ask answered questions. Split scope growth with `fit_ticket new_batch`.",
+	GRILL_ONLY_MODEL_NOTE,
+	"If the user cancels any question, stop immediately and wait for them to provide more context. Do not assume an answer or continue.",
+	"Do not present an implementation plan, do not start implementing, and do not move or close any ticket.",
+	"Stop after grilling and recording all answers.",
+].join(" ");
+
 /** Added to `/fit planner leg` when grilling is enabled. */
 export const PLAN_A_LEG_GRILL_INSTRUCTION = [
 	"While grilling, settle the split with the user before creating any tickets: ask how many implementation tickets they want, defaulting to at most 7, and confirm the proposed order, ticket boundaries, and the final review ticket.",

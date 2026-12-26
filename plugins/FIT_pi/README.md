@@ -63,10 +63,11 @@ Start working on it:
 
 ```text
 /fit start Fix the typo in the README.
+/fit do Fix the typo in the README.
 ```
 
-`/fit start` creates a priority-0 ticket, moves it to `in_progress`, and sends
-the agent a prompt with the ticket contents.
+`/fit start` (alias `/fit do`) creates a priority-0 ticket, moves it to
+`in_progress`, and sends the agent a prompt with the ticket contents.
 
 To browse the board at any time:
 
@@ -246,6 +247,12 @@ instructions. In planner mode:
   records the answers and `grilled: true` in the ticket, presents a short
   human-readable plan in chat, and stops. It does not create tickets for the
   plan or start implementing until you turn planner mode off and confirm.
+- `/fit grill` turns planner mode on and sends a grill-only handoff: the agent
+  asks clarifying questions, records the answers and `grilled: true`, and stops
+  without presenting a plan or implementing. It is meant for running the
+  expensive grilling step with a frontier model while cheaper models implement
+  later. `/fit grill N` grills a fixed queue; `nogrill`, `review`, and
+  `autocommit` are rejected.
 - `/fit planner leg` is the deliberate split path: it turns planner mode on,
   plans a short sequence of open tickets, and stops. See [Planning a leg](#planning-a-leg).
 - Turning planner mode on mid-session (with `/fit planner on`, `/fit planner`, or
@@ -461,8 +468,9 @@ the existing notification and picker behavior.
 | `/fit move <query> <status>` | Move a ticket; alias `/fit mv` |
 | `/fit priority <query> <0-99>` | Change a ticket's filename priority; alias `/fit pri` |
 | `/fit work [N] [review] [nogrill] [autocommit]` | Ask the agent to work on the current ticket, or run a fixed queue of N tickets autonomously; asks before filling an empty queue from `backlog` |
-| `/fit new\|add [status] [priority] <text>` | Create a ticket; bare `/fit new` opens the A2UI form when available |
-| `/fit start [review] [nogrill] <text>` | Create a priority-0 ticket, start it, and prompt the agent; plan-first in planner mode |
+| `/fit new\|add [status] [priority] <text>` | Create a ticket; omitted status/priority default to `open` and `00` (so `/fit new <text>` works); bare `/fit new` opens the A2UI form when available |
+| `/fit start [review] [nogrill] <text>` | Create a priority-0 ticket, start it, and prompt the agent; alias `/fit do`; plan-first in planner mode |
+| `/fit grill [N] [text]` | Turn on planner mode and do only the grilling step: record answers and `grilled: true`, no plan or implementation; no text works the current/promoted ticket, text creates and starts one, `N` grills a fixed queue |
 | `/fit planner leg [nogrill] [query\|text]` | Turn on planner mode and split a ticket into 2-7 open implementation tickets plus a final architecture review ticket; stops without implementing |
 | `/fit init [strict] [refresh] [git]` | Create the board, specs, and `AGENTS.md` section; `git` uses a `fit` branch worktree, plain init is inline |
 | `/fit check [cleanup [max] [dry-run]] [migrate] [normalize [dry-run]]` | Validate the board; cleanup long names, report migrations, or normalize bodies |
@@ -491,7 +499,10 @@ cancellation; FIT never requires a custom `panel` capability from the host and
 keeps the host adapter isolated so a future native Pi A2UI integration can be
 added or swapped without touching the A2UI builder or command flow.
 
-Bare `/fit new` (and `/fit add`) opens a new-ticket form when a panel transport is
+For text commands, status and priority are optional: `/fit new <text>` defaults
+to `open` and priority `00`, `/fit new 3 <text>` sets priority `03`, and
+`/fit new backlog <text>` sets status `backlog` with priority `00`. Bare
+`/fit new` (and `/fit add`) opens a new-ticket form when a panel transport is
 available. The form binds status (open or backlog), an optional subdirectory,
 priority, title, body, and dynamic key/value frontmatter rows to its data model.
 Add row appends a pair, each row has a remove control, and Create submits the
@@ -604,9 +615,9 @@ split into new tickets unless the scope grows and you approve it.
 If you turn planner mode on after the command already ran, Pi sends a generic
 reminder to plan, display the plan, and wait for that same confirmation.
 
-`/fit start` is the one-shot version of "create a ticket, start it, and tell the
-agent to work." It always creates in `open`, then moves the ticket to
-`in_progress`, with priority `0`.
+`/fit start` (alias `/fit do`) is the one-shot version of "create a ticket, start
+it, and tell the agent to work." It always creates in `open`, then moves the
+ticket to `in_progress`, with priority `0`.
 
 ### Planning a leg
 
@@ -657,10 +668,10 @@ For `/fit work`, a numeric token is always the batch count. Use the word
 
 ### Clarifying questions and scope
 
-`/fit work` and `/fit start` tell the agent to grill the user like the popular
-"grill me" workflow: it lists every unclear detail (goal, scope, acceptance
-criteria, files, expected behavior, edge cases, tests, and constraints) and asks
-focused questions in rounds until nothing is unresolved before starting. It
+`/fit work` and `/fit start` tell the agent to grill the user: it lists every
+unclear detail (goal, scope, acceptance criteria, files, expected behavior, edge
+cases, tests, and constraints) and asks focused questions in rounds until
+nothing is unresolved before starting. It
 must not guess while details are unclear, and it offers splitting the work into
 follow-up tickets when the task turns out larger than expected.
 
@@ -684,6 +695,30 @@ Pass `nogrill` to omit that guidance for a prompt:
 `review` and `nogrill` may be combined in either order. To omit the guidance by
 default, use `--fit-nogrill` or `FIT_NOGRILL=1`; an explicit command token still
 wins.
+
+### Grill-only handoff
+
+`/fit grill [N] [text]` is the grill-only counterpart to `/fit work` and
+`/fit start`, meant for using a more expensive frontier model for the grilling
+step while cheaper models do the implementation later:
+
+- With text, it creates a priority-0 ticket and moves it to `in_progress`, like
+  `/fit start`. With no text, it uses the current `in_progress` ticket or
+  promotes the next open ticket, like `/fit work`. A numeric `N` without text
+  grills a fixed queue of N tickets, like `/fit work N`; a count combined with
+  text is rejected.
+- It turns planner mode on and leaves it on until you turn it off. The prompt
+  asks the agent to grill the user about unclear details, record the answers
+  with `fit_ticket update`, set `grilled: true`, and stop. It does not present a
+  plan, start implementing, or move/close tickets.
+- For tickets already marked `grilled: true`, the agent first tells you it is
+  already grilled and asks whether to stop or grill only genuine gaps, waiting
+  for your answer before asking questions.
+- `nogrill`, `review`, and `autocommit` are rejected because the command never
+  skips questions and never implements or commits.
+- The prompt includes a short note that the grilling is run by a more expensive
+  frontier model while cheaper models implement later, so the ticket should be
+  self-contained.
 
 ### Opening, editing, and closing
 
